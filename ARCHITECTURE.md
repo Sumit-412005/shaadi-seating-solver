@@ -2,7 +2,7 @@
 
 > **Related Documents**: [PROJECT_CONTEXT.md](./PROJECT_CONTEXT.md) | [PROJECT_REQUIREMENTS.md](./PROJECT_REQUIREMENTS.md) | [DEVELOPMENT_LOG.md](./DEVELOPMENT_LOG.md)
 >
-> **Last reviewed**: 2026-12-18 (Task 2 — Independent Architecture Review). Requirement IDs (`FR-*`, `HC-*`, `IV-*`, `SP-*`, `NFR-*`, `AC-*`, `DR-*`, `OD-*`) are defined in [PROJECT_REQUIREMENTS.md](./PROJECT_REQUIREMENTS.md).
+> **Last reviewed**: 2026-12-18 (M2 — Monorepo Scaffolding & Domain Layer). Requirement IDs (`FR-*`, `HC-*`, `IV-*`, `SP-*`, `NFR-*`, `AC-*`, `DR-*`, `OD-*`) are defined in [PROJECT_REQUIREMENTS.md](./PROJECT_REQUIREMENTS.md).
 
 ---
 
@@ -63,7 +63,7 @@ flowchart TB
 | **Frontend** | `apps/web` | React SPA, API client, dashboard, forms, import, CSV export. | `domain`, `validator`, React, Tailwind, `aws-amplify` (**`aws-amplify/auth` only**, for Cognito sign-in), icon library | `@aws-sdk/*` (direct), `persistence`, `backend`, `optimizer` |
 | **Infrastructure** | `infra/` | SAM template, state machine definition, `amplify.yml`. | SAM / CloudFormation / ASL | application runtime code |
 
-Boundaries are enforced with ESLint **flat config** (`eslint.config.js`) using per-directory `no-restricted-imports` rules, plus explicit `dependencies` in each workspace `package.json`.
+Boundaries are enforced with ESLint **flat config** (`eslint.config.js`) using per-directory `no-restricted-imports` rules, plus explicit `dependencies` (`"0.1.0"` workspace versions across `@shaadi/*` packages) in each workspace `package.json`.
 
 ### 2.1 Extension Points (avoiding rewrites)
 
@@ -74,34 +74,39 @@ Boundaries are enforced with ESLint **flat config** (`eslint.config.js`) using p
 
 ---
 
-## 3. Planned Folder Structure
+## 3. Monorepo & Planned Folder Structure
+
+As of M2, root configuration, all workspace package manifests (`@shaadi/domain`, `@shaadi/validator`, `@shaadi/optimizer`, `@shaadi/persistence`, `@shaadi/backend`, `@shaadi/web`), `infra/` and `e2e/` placeholders, and the complete `packages/domain` implementation and tests exist. Other packages currently contain placeholder `src/index.js` entrypoints to be filled in M3–M8.
 
 ```text
 shaadi-seating-solver/
+├── .gitignore
 ├── PROJECT_CONTEXT.md
 ├── PROJECT_REQUIREMENTS.md
 ├── ARCHITECTURE.md
 ├── DEVELOPMENT_LOG.md
 ├── package.json                    # npm workspaces root + shared scripts
 ├── eslint.config.js                # ESLint flat config incl. module-boundary rules
-├── vitest.workspace.js             # Vitest projects for each package
+├── vitest.config.js                # Vitest projects config (domain active in M2)
 ├── packages/
 │   ├── domain/
 │   │   ├── package.json
 │   │   ├── src/
 │   │   │   ├── index.js
 │   │   │   ├── enums.js
-│   │   │   ├── ids.js              # prefix_ULID + deterministic import IDs
+│   │   │   ├── ids.js              # prefix_ULID + pure-JS SHA-256 import IDs
 │   │   │   ├── canonicalize.js     # stable sort of entities for determinism
 │   │   │   ├── inputValidity.js    # IV-01..IV-06
-│   │   │   ├── models/             # weddingEvent, family, guest, relationship, table,
-│   │   │   │                       # seatingPlan, seatAssignment, optimizationJob,
+│   │   │   ├── utils.js            # capacity/demand summaries, grouping, ring adjacency
+│   │   │   ├── models/             # index.js + weddingEvent, family, guest, relationship,
+│   │   │   │                       # table, seatingPlan, seatAssignment, optimizationJob,
 │   │   │   │                       # importJob, historyEntry
 │   │   │   ├── sampleData/
 │   │   │   │   └── wedding400.js   # generateSampleWedding({ seed }) — demo + benchmark fixture
 │   │   │   └── errors.js
-│   │   └── test/
-│   ├── validator/
+│   │   └── test/                   # enums, ids, models, inputValidity, canonicalize, utils,
+│   │                               # wedding400 + fixtures/invalidAndInfeasible.js
+│   ├── validator/                  # M3 target (placeholder in M2)
 │   │   ├── package.json
 │   │   ├── src/
 │   │   │   ├── index.js
@@ -782,9 +787,9 @@ DynamoDB transactions are authorized on their **underlying item actions** (verif
 
 ## 13. Testing & Debugging Strategy
 
-> **Verification policy**: tests are reported as passing only after they have actually been executed against implemented code. No application code or tests exist yet.
+> **Verification policy**: tests are reported as passing only after they have actually been executed against implemented code. As of M2, Layer 1 (`packages/domain` unit tests) is implemented and passing under Vitest 5; Layers 2–14 remain planned for M3–M8.
 
-Planned tooling (installed in M2 or later, not yet): Vitest, `fast-check` (property tests), `aws-sdk-client-mock`, React Testing Library + jsdom, Playwright, optional DynamoDB Local (Docker).
+Installed in M2: ESLint 10 (`eslint`, `@eslint/js`, `globals`), Vitest 5 (`vitest`). Planned for M3+: `fast-check` (property tests), `aws-sdk-client-mock`, React Testing Library + jsdom, Playwright, optional DynamoDB Local (Docker).
 
 | # | Layer | Tool | What is tested | Milestone |
 | :--- | :--- | :--- | :--- | :--- |
@@ -837,7 +842,7 @@ Planned tooling (installed in M2 or later, not yet): Vitest, `fast-check` (prope
 | Milestone | Scope | Key deliverables | Status |
 | :--- | :--- | :--- | :--- |
 | **M1** | Architecture & docs | Four authoritative documents; Task 2 independent review | **Completed** (review 2026-12-18) |
-| **M2** | Monorepo scaffolding & domain | npm workspaces, `eslint.config.js` boundaries, Vitest workspace, `packages/domain` (enums, models, IDs, `IV-*`, canonicalization, `generateSampleWedding`) + tests | Not Started |
+| **M2** | Monorepo scaffolding & domain | npm workspaces, `eslint.config.js` boundaries, `vitest.config.js` projects, `packages/domain` (enums, models, IDs, `IV-*`, canonicalization, utilities, `generateSampleWedding`) + tests | **Completed** (2026-12-18) |
 | **M3** | Validator | `F1`–`F8`, `HC-01`..`HC-07` registry, `SP-01`..`SP-05` + normalization, `validatePlan`, `validateAdjustment` + unit/property tests | Not Started |
 | **M4** | Optimizer | PRNG, state, constructive + repair, annealing (relocate/swap/family-block), seat assigner, re-optimizer, diff, explanations + determinism tests + 400-guest benchmark | Not Started |
 | **M5** | Persistence & backend | Repositories, batch writer, transactions, staged plans, import, services, HTTP router, Step Functions task handlers + tests | Not Started |

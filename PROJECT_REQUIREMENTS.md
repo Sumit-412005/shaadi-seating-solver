@@ -2,7 +2,7 @@
 
 > **Related Documents**: [PROJECT_CONTEXT.md](./PROJECT_CONTEXT.md) | [ARCHITECTURE.md](./ARCHITECTURE.md) | [DEVELOPMENT_LOG.md](./DEVELOPMENT_LOG.md)
 >
-> **Last reviewed**: 2026-12-18 (Task 2 — Independent Architecture Review). All requirement statuses are **Not Started**; no application code exists yet.
+> **Last reviewed**: 2026-12-18 (M2 — Monorepo Scaffolding & Domain Layer). `FR-15` is **In Progress** (deterministic 400-guest sample wedding generator implemented in `packages/domain`; bulk import API/UI pending M5/M7) and `NFR-04` ESLint module boundaries are enforced; all other functional requirements remain **Not Started**.
 
 ---
 
@@ -49,7 +49,7 @@ The official brief (see [PROJECT_CONTEXT.md](./PROJECT_CONTEXT.md#official-winte
 | **FR-12** | **Seating History** | Plan generation, re-optimization, activation, RSVP changes, imports and manual adjustments create immutable `HistoryEntry` records; a history timeline UI lists them. | `P1` | Not Started |
 | **FR-13** | **Assignment Explanations** | Every `SeatAssignment` produced by the optimizer carries structured explanation tags and a short human-readable summary (e.g., *"WARM zone required; seated with 4 of 5 Sharma family members"*). The UI shows them in a popover. | `P1` | Not Started |
 | **FR-14** | **Exports** | **CSV** export of the active plan (table, seat, guest, family, flags), generated client-side from the plan payload, is `P1`. **PDF** / print-ready seating chart (browser print stylesheet) is `P2`. Neither is required by the official brief. | `P1` (CSV) / `P2` (PDF) | Not Started |
-| **FR-15** | **Bulk Data Import & Sample Wedding** | Users shall import families, guests, tables and relationships as a JSON document (`POST /import`) with idempotent, create-only semantics keyed by `externalId` (see [ARCHITECTURE.md §5.7](./ARCHITECTURE.md#57-bulk-import-batchwriteitem)). A **"Load sample 400-guest wedding"** action generates a deterministic synthetic dataset and imports it — this is how the 400-guest demonstration is loaded. Browser-side **CSV** parsing into the same JSON format is `P1`. | `P0` (CSV parsing `P1`) | Not Started |
+| **FR-15** | **Bulk Data Import & Sample Wedding** | Users shall import families, guests, tables and relationships as a JSON document (`POST /import`) with idempotent, create-only semantics keyed by `externalId` (see [ARCHITECTURE.md §5.7](./ARCHITECTURE.md#57-bulk-import-batchwriteitem)). A **"Load sample 400-guest wedding"** action generates a deterministic synthetic dataset and imports it — this is how the 400-guest demonstration is loaded. Browser-side **CSV** parsing into the same JSON format is `P1`. | `P0` (CSV parsing `P1`) | In Progress (sample generator in M2; import API/UI in M5/M7) |
 | **FR-16** | **Atomic Batch RSVP Update** | Users shall update the RSVP status of up to 50 guests (e.g., a whole family confirming at the last minute) in one atomic request (`POST /guests/rsvp`). Either all updates apply or none do. | `P0` | Not Started |
 
 ---

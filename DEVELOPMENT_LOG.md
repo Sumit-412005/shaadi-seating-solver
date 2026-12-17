@@ -159,3 +159,78 @@ Independent review of all four authoritative documents against the official Wint
 
 ### Next Milestone
 **M2 — Monorepo scaffolding & domain layer**: root `package.json` (npm workspaces), `eslint.config.js` with boundary rules, Vitest workspace, `packages/domain` (enums, models, ID helpers incl. deterministic import IDs, `IV-01`..`IV-06`, canonicalization, `generateSampleWedding({ seed })`) with unit tests — then M3 (validator) immediately after.
+
+---
+
+## 2026-12-18 — M2: Monorepo Scaffolding & Domain Layer
+
+### Summary
+Completed Milestone 2 by scaffolding the npm workspaces monorepo, configuring ESLint 10 flat configuration (`eslint.config.js`) with module-boundary `no-restricted-imports` rules and Vitest 5 (`vitest.config.js`), and implementing the pure JavaScript + JSDoc domain layer in `packages/domain` including `generateSampleWedding({ seed })` and 39 passing unit/fixture tests. No AWS resources, M3 validator logic, or M4 optimizer logic were implemented, and no git commits were created.
+
+### Files Created / Modified
+- **Root configuration**:
+  - [.gitignore](./.gitignore) — ignores `node_modules/`, `coverage/`, `dist/`, `.aws-sam/`, `.env*`, logs, OS files.
+  - [package.json](./package.json) — npm workspaces (`packages/*`, `apps/*`), Node `>=24` / npm `>=10` engines, scripts (`test`, `test:watch`, `test:domain`, `lint`, `check`).
+  - [package-lock.json](./package-lock.json) — generated lockfile from `npm install`.
+  - [eslint.config.js](./eslint.config.js) — ESLint flat config with `@eslint/js` recommended rules, ES2024 globals, and per-module `no-restricted-imports` rules enforcing `ARCHITECTURE.md` §2 (including allowing only `aws-amplify/auth` in `apps/web`).
+  - [vitest.config.js](./vitest.config.js) — Vitest 5 `test.projects` configuration with the `domain` project active.
+- **Workspace scaffolds**:
+  - [packages/domain/package.json](./packages/domain/package.json) (`@shaadi/domain`, zero runtime dependencies)
+  - [packages/validator/package.json](./packages/validator/package.json), [packages/validator/src/index.js](./packages/validator/src/index.js) (`@shaadi/validator`, placeholder for M3)
+  - [packages/optimizer/package.json](./packages/optimizer/package.json), [packages/optimizer/src/index.js](./packages/optimizer/src/index.js) (`@shaadi/optimizer`, placeholder for M4)
+  - [packages/persistence/package.json](./packages/persistence/package.json), [packages/persistence/src/index.js](./packages/persistence/src/index.js) (`@shaadi/persistence`, placeholder for M5)
+  - [packages/backend/package.json](./packages/backend/package.json), [packages/backend/src/index.js](./packages/backend/src/index.js) (`@shaadi/backend`, placeholder for M5)
+  - [apps/web/package.json](./apps/web/package.json), [apps/web/src/index.js](./apps/web/src/index.js) (`@shaadi/web`, placeholder for M7)
+  - [infra/.gitkeep](./infra/.gitkeep), [e2e/.gitkeep](./e2e/.gitkeep)
+- **`packages/domain/src/`**:
+  - [enums.js](./packages/domain/src/enums.js) — deep-frozen enums, constraint/preference/violation/feasibility/explanation constants, `DOMAIN_LIMITS`, `DEFAULT_WEIGHTS`, `DEFAULT_OPTIMIZER_BUDGET`, `SAFETY_TIMEOUT_MS`, `ENUM_VALUE_SETS`.
+  - [errors.js](./packages/domain/src/errors.js) — `DomainError`, `InputValidationError` (`422`), `ConflictError` (`409`), `NotFoundError` (`404`), `AuthorizationError` (`403`), `InternalInvariantError` (`500`).
+  - [ids.js](./packages/domain/src/ids.js) — pure-JS FIPS 180-4 `sha256Bytes`/`sha256Hex`, `encodeCrockfordBase32`, `generateUlid`, `generateId`, deterministic `generateImportId` (`ADR-011`), `buildRelationshipId`, `parseRelationshipId`, `derivePlanIdFromJobId`, `parseEntityId`, `isValidEntityId`.
+  - [models/](./packages/domain/src/models/index.js) — `weddingEvent.js`, `family.js`, `guest.js`, `relationship.js`, `table.js` (incl. `deriveSlotType`, `getTableSeatSlots`), `seatingPlan.js`, `seatAssignment.js`, `optimizationJob.js`, `importJob.js`, `historyEntry.js`.
+  - [canonicalize.js](./packages/domain/src/canonicalize.js) — `compareIds`, `canonicalizeRelationship`, `canonicalizeAssignments`, `sortAssignmentsBySeat`, `canonicalizeSnapshot`.
+  - [inputValidity.js](./packages/domain/src/inputValidity.js) — `IV-01`..`IV-06` validators (`validateTableInput`, `validateFamilyInput`, `validateGuestInput`, `validateRelationshipInput`, `validateLockedAssignments`, `validateWeights`, `validateBatchRsvpUpdates`, `validateEventSnapshot`).
+  - [utils.js](./packages/domain/src/utils.js) — `getConfirmedGuests`, `getGuestFullName`, `groupGuestsByFamily`, `buildRelationshipIndexes`, `computeEventCapacitySummary`, `computeGuestDemandSummary`, `isPlanStale`, `isPlanActivatable`, `isTerminalJobStatus`, `getRingAdjacentSeats`.
+  - [sampleData/wedding400.js](./packages/domain/src/sampleData/wedding400.js) — deterministic `generateSampleWedding({ seed })` (400 confirmed, 24 pending incl. 4-member pending families, 16 declined, 48 tables across `WARM`/`NEUTRAL`/`DRAFT_PRONE`, wheelchair + warm overlap, warm preference demand exceeding supply, conflicts and cross-family friends, post-validated with `validateEventSnapshot`).
+  - [index.js](./packages/domain/src/index.js) — barrel exports.
+- **`packages/domain/test/`**:
+  - [enums.test.js](./packages/domain/test/enums.test.js) (5 tests)
+  - [ids.test.js](./packages/domain/test/ids.test.js) (7 tests, incl. SHA-256 cross-check vs `node:crypto`)
+  - [models.test.js](./packages/domain/test/models.test.js) (5 tests)
+  - [inputValidity.test.js](./packages/domain/test/inputValidity.test.js) (8 tests)
+  - [canonicalize.test.js](./packages/domain/test/canonicalize.test.js) (4 tests)
+  - [utils.test.js](./packages/domain/test/utils.test.js) (3 tests)
+  - [wedding400.test.js](./packages/domain/test/wedding400.test.js) (5 tests)
+  - [fixtures/invalidAndInfeasible.js](./packages/domain/test/fixtures/invalidAndInfeasible.js) & [fixtures/fixtures.test.js](./packages/domain/test/fixtures/fixtures.test.js) (2 tests)
+- **Authoritative docs updated**:
+  - [PROJECT_CONTEXT.md](./PROJECT_CONTEXT.md), [PROJECT_REQUIREMENTS.md](./PROJECT_REQUIREMENTS.md), [ARCHITECTURE.md](./ARCHITECTURE.md), [DEVELOPMENT_LOG.md](./DEVELOPMENT_LOG.md).
+
+### Dependencies Added
+- Root `devDependencies` only: `eslint` (`^10.0.0` / installed `v10.17.0`), `@eslint/js`, `globals`, `vitest` (`^5.0.0` / installed `5.1.2`).
+- `@shaadi/domain` has **zero runtime dependencies** and zero `node:*` imports so it runs identically in Node 24 and browsers.
+
+### Commands Executed & Real Results
+- `node -v; npm -v` → `v24.16.0`, `11.13.0`
+- `npm install -D eslint @eslint/js globals vitest` → installed 119 packages, 0 vulnerabilities
+- `npx vitest --version; npx eslint --version` → `vitest/5.1.2 win32-x64 node-v24.16.0`, `v10.17.0`
+- `npm run check` (`npm run lint && npm test`) → exit code `0`:
+  - `eslint .` → 0 errors, 0 warnings
+  - `vitest run` → **8 test files passed, 39 tests passed** (`enums.test.js`, `ids.test.js`, `utils.test.js`, `models.test.js`, `canonicalize.test.js`, `inputValidity.test.js`, `fixtures.test.js`, `wedding400.test.js`)
+- `npm run test:domain` → exit code `0`, 8 test files passed, 39 tests passed
+- ESLint module-boundary negative checks (`npx eslint --stdin --stdin-filename ...`):
+  - `packages/domain/src/__boundary_check__.js` importing `react`, `@shaadi/validator`, `node:fs` → all rejected with `no-restricted-imports` (exit code `1`)
+  - `apps/web/src/__boundary_check__.js` importing `@aws-sdk/client-dynamodb`, `aws-amplify`, `aws-amplify/api` → all rejected with `no-restricted-imports` (exit code `1`); importing `aws-amplify/auth` → allowed (exit code `0`)
+
+### Documentation Consistency Check
+- Cross-checked all four documents:
+  - `PROJECT_CONTEXT.md` updated to reflect M2 completion, installed tooling (`eslint`, `vitest`), working commands, and M3 as next milestone.
+  - `PROJECT_REQUIREMENTS.md` updated to mark `FR-15` as `In Progress` (sample wedding generator implemented in M2; import API/UI pending M5/M7) and confirm `NFR-04` ESLint boundary rules are enforced; all requirement IDs (`FR-01`..`FR-16`, `HC-01`..`HC-07`, `IV-01`..`IV-06`, `SP-01`..`SP-05`) remain consistent and unchanged.
+  - `ARCHITECTURE.md` updated to document `vitest.config.js` (replacing `vitest.workspace.js`), `.gitignore`, `packages/domain/src/utils.js`, `packages/domain/src/models/index.js`, `packages/domain/test/fixtures/invalidAndInfeasible.js`, workspace package names `@shaadi/*`, and M2 status `Completed`.
+  - Relative markdown links verified across all four files (no machine-specific paths).
+
+### Known Issues & Remaining Work
+- `packages/validator`, `packages/optimizer`, `packages/persistence`, `packages/backend`, `apps/web`, `infra/`, and `e2e/` contain M2 scaffold placeholders only.
+- `fast-check`, `aws-sdk-client-mock`, React Testing Library, and Playwright will be added in their respective milestones (M3–M8).
+- Optimizer performance targets (`NFR-01`/`NFR-02`) remain unmeasured until M4.
+
+### Next Milestone
+**M3 — Constraint Validator** (`packages/validator`): implement `F1`–`F8` feasibility pre-checks, `HC-01`..`HC-07` constraint registry, `SP-01`..`SP-05` soft preference scorers + normalization, `validatePlan`, `validateAdjustment`, and unit + `fast-check` property tests.

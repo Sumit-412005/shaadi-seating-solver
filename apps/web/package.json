@@ -1,0 +1,10 @@
+{
+  "name": "@shaadi/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@shaadi/domain": "0.1.0",
+    "@shaadi/validator": "0.1.0"
+  }
+}
