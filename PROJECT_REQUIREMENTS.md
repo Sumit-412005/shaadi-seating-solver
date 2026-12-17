@@ -2,7 +2,7 @@
 
 > **Related Documents**: [PROJECT_CONTEXT.md](./PROJECT_CONTEXT.md) | [ARCHITECTURE.md](./ARCHITECTURE.md) | [DEVELOPMENT_LOG.md](./DEVELOPMENT_LOG.md)
 >
-> **Last reviewed**: 2026-12-18 (M2 — Monorepo Scaffolding & Domain Layer). `FR-15` is **In Progress** (deterministic 400-guest sample wedding generator implemented in `packages/domain`; bulk import API/UI pending M5/M7) and `NFR-04` ESLint module boundaries are enforced; all other functional requirements remain **Not Started**.
+> **Last reviewed**: 2026-12-18 (M3 — Constraint Validator). `FR-15` remains **In Progress** (sample generator in M2; import API/UI pending M5/M7), `NFR-04` ESLint boundaries are enforced, and `NFR-03` determinism plus `F1`–`F5` exactness are verified for `packages/validator`; all other functional requirements remain **Not Started** (no requirement definitions, constraint rules, or weights were changed in M3).
 
 ---
 
@@ -95,7 +95,7 @@ Each component $s_i \in [0, 1]$. A component is **applicable** only if it has so
 
 $$\text{Score} = 100 \times \frac{\sum_{i \in A} w_i \, s_i}{\sum_{i \in A} w_i}$$
 
-Dividing by the applicable weight sum keeps the score in $[0, 100]$ for **any** weight set and avoids rewarding or penalizing events for having no data in a category. Scores are comparable between plans of the **same event and mode**; they are not comparable across events. The breakdown reports every $s_i$ (or `notApplicable`).
+Dividing by the applicable weight sum keeps the score in $[0, 100]$ for **any** weight set and avoids rewarding or penalizing events for having no data in a category. When no component is applicable with positive weight ($A = \emptyset$), the normalized score defaults to `100` (no penalty for missing data). Scores are comparable between plans of the **same event and mode**; they are not comparable across events. The breakdown reports every $s_i$ (or `notApplicable` / `null`).
 
 ### 3.2 Default Weights
 
@@ -112,7 +112,7 @@ User-supplied weights are integers `0..100`; normalization (§3.1) makes the tot
 
 ### 3.3 Component Definitions
 
-- **SP-01 Family cohesion.** For each family $f$ with $k_f \ge 2$ confirmed members, let $n_{f,t}$ be its members at table $t$ and $M$ the largest table capacity. $\text{pairs}_f = \sum_t \binom{n_{f,t}}{2}$. $\text{ideal}_f$ = pairs obtained by splitting $k_f$ into $\lceil k_f / M \rceil$ groups as equal as possible. $\text{cohesion}_f = \min(1, \text{pairs}_f / \text{ideal}_f)$. $s_1 = \sum_f k_f \cdot \text{cohesion}_f \;/\; \sum_f k_f$.
+- **SP-01 Family cohesion.** For each family $f$ with $k_f \ge 2$ confirmed members, let $n_{f,t}$ be its members at table $t$ and $M$ the largest table capacity. $\text{pairs}_f = \sum_t \binom{n_{f,t}}{2}$. $\text{ideal}_f$ = pairs obtained by splitting $k_f$ into $\lceil k_f / M \rceil$ groups as equal as possible. $\text{cohesion}_f = 1$ if $\text{ideal}_f = 0$, else $\min(1, \text{pairs}_f / \text{ideal}_f)$. $s_1 = \sum_f k_f \cdot \text{cohesion}_f \;/\; \sum_f k_f$.
   *Bias control*: per-family normalization prevents large families (whose pair counts grow quadratically) from dominating; weighting by $k_f$ keeps each **person** equally important. The ideal ignores hard-constraint-forced splits, so a plan may score below 1 even when no better plan exists — scores are relative, never proof of optimality. A lone family member at a separate table loses all of their pairs, which naturally penalizes singleton splits.
 - **SP-02 Friend links.** $E$ = `FRIEND` edges whose endpoints are both confirmed **and not in the same family** (same-family pairs are already scored by `SP-01`; counting them twice would bias the score). $s_2 = \sum_{e \in E,\ \text{same table}} p_e \;/\; \sum_{e \in E} p_e$ with $p_e \in \{1, 2, 3\}$.
 - **SP-03 Preferred zones.** $P$ = confirmed guests with `preferredZone != null` and `requiresWarmSeating = false` (warm-required guests are governed by `HC-04`). $s_3 = |\{g \in P : \text{zone}(g) = g.\text{preferredZone}\}| \;/\; |P|$. When "everyone wants the warm tables", hard warm needs are reserved first (`HC-04`), and remaining warm seats are distributed by this score.

@@ -234,3 +234,82 @@ Completed Milestone 2 by scaffolding the npm workspaces monorepo, configuring ES
 
 ### Next Milestone
 **M3 — Constraint Validator** (`packages/validator`): implement `F1`–`F8` feasibility pre-checks, `HC-01`..`HC-07` constraint registry, `SP-01`..`SP-05` soft preference scorers + normalization, `validatePlan`, `validateAdjustment`, and unit + `fast-check` property tests.
+
+---
+
+## 2026-12-18 — M3: Constraint Validator (`packages/validator`)
+
+### Summary
+Completed Milestone 3 by implementing the complete deterministic constraint validation, feasibility pre-check (`F1`–`F8`), hard-constraint registry (`HC-01`..`HC-07`), soft-preference scoring (`SP-01`..`SP-05` with normalization), lock auditing, and manual adjustment validation in `packages/validator`, together with 31 unit and `fast-check` property tests (including brute-force oracle verification) and 400-guest timing measurements. No optimizer, backend, persistence, frontend, or AWS resources were implemented, and no git commits were created.
+
+### Files Created / Modified
+- **Root / workspace configuration**:
+  - [package.json](./package.json) — added `fast-check` (`^5.0.1`) devDependency and `test:validator`, `measure:validator` scripts.
+  - [package-lock.json](./package-lock.json) — updated lockfile.
+  - [vitest.config.js](./vitest.config.js) — added `validator` project (`packages/validator/test/**/*.test.js`).
+  - [packages/validator/package.json](./packages/validator/package.json) — added `"test": "vitest run"` script.
+- **Test fixture correction (in `packages/domain/test/`)**:
+  - [packages/domain/test/fixtures/invalidAndInfeasible.js](./packages/domain/test/fixtures/invalidAndInfeasible.js) — fixed `f5WarmOverflowDeficit` table `W1` capacity (`8` → `7`, keeping `wheelchairSlots: 3`) so that `F1`–`F4` pass and `F5` genuinely fails (`5 + (4 - 1) = 8 > 7`, deficit `1`). Domain runtime source in `packages/domain/src/` was not modified.
+- **Validator source (`packages/validator/src/`)**:
+  - [index.js](./packages/validator/src/index.js) — public API barrel exports.
+  - [violations.js](./packages/validator/src/violations.js) — `makeViolation`, `sortViolations`, `violationKey`.
+  - [context.js](./packages/validator/src/context.js) — `buildValidationContext` (canonical snapshot/assignments, lookup maps, `effectiveTableByGuest`).
+  - [locks.js](./packages/validator/src/locks.js) — `auditLockedAssignments` (validates locked baseline assignments against RSVP, table, seat, duplicates, wheelchair/warm, and lock-vs-lock conflicts).
+  - [feasibility.js](./packages/validator/src/feasibility.js) — `checkFeasibility` (`IV-*` check, lock seat accounting, `F1`–`F8`, warnings, stats) and `findGreedyConflictClique`.
+  - [constraints/index.js](./packages/validator/src/constraints/index.js) + `hc01Capacity.js`..`hc07SeatSlots.js` — ordered registry `HARD_CONSTRAINTS`, `getHardConstraint`, `checkMoveAll`.
+  - [preferences/index.js](./packages/validator/src/preferences/index.js) + `sp01Family.js`..`sp05Stability.js` + `normalize.js` — ordered registry `SOFT_PREFERENCES`, `resolveWeights`, `combineScores`.
+  - [scorePlan.js](./packages/validator/src/scorePlan.js) — `scorePlan`.
+  - [validatePlan.js](./packages/validator/src/validatePlan.js) — `validatePlan`.
+  - [validateAdjustment.js](./packages/validator/src/validateAdjustment.js) — `validateAdjustment` (`MOVE`, `SWAP`, `TOGGLE_LOCK`).
+- **Validator tests & measurement script (`packages/validator/`)**:
+  - [test/helpers/builders.js](./packages/validator/test/helpers/builders.js)
+  - [test/unit/feasibility.test.js](./packages/validator/test/unit/feasibility.test.js) (6 tests)
+  - [test/unit/constraints.test.js](./packages/validator/test/unit/constraints.test.js) (7 tests)
+  - [test/unit/preferences.test.js](./packages/validator/test/unit/preferences.test.js) (5 tests)
+  - [test/unit/validatePlan.test.js](./packages/validator/test/unit/validatePlan.test.js) (2 tests)
+  - [test/unit/validateAdjustment.test.js](./packages/validator/test/unit/validateAdjustment.test.js) (4 tests)
+  - [test/unit/performance.test.js](./packages/validator/test/unit/performance.test.js) (2 tests)
+  - [test/property/validator.property.test.js](./packages/validator/test/property/validator.property.test.js) (5 tests: valid-by-construction + shuffle determinism ×150 runs, 7 single-constraint mutation checks ×150 runs, weight/score bounds ×150 runs, brute-force `F1`–`F5` exactness oracle ×250 runs, brute-force `F1`–`F8` conflict soundness ×250 runs)
+  - [scripts/measure-400.js](./packages/validator/scripts/measure-400.js)
+- **Authoritative docs updated**:
+  - [PROJECT_CONTEXT.md](./PROJECT_CONTEXT.md), [PROJECT_REQUIREMENTS.md](./PROJECT_REQUIREMENTS.md), [ARCHITECTURE.md](./ARCHITECTURE.md), [DEVELOPMENT_LOG.md](./DEVELOPMENT_LOG.md).
+
+### Dependencies Added
+- Root `devDependencies`: `fast-check` (`^5.0.1`) for property-based and brute-force oracle testing (`ARCHITECTURE.md` §13).
+- `@shaadi/validator` continues to have `@shaadi/domain` (`0.1.0`) as its sole runtime dependency.
+
+### Result & Violation Formats
+- `ConstraintViolation`: `{ constraintId, code, message, guestIds, tableId, seatNumber }` sorted by `(HC-01..HC-07, code, tableId, seatNumber, guestIds)`.
+- `checkFeasibility`: `{ outcome: 'FEASIBLE'|'INFEASIBLE'|'INVALID_INPUT', feasible, inputErrors, checks, blockers, warnings, stats }`.
+- `validatePlan`: `{ isValid, violations, violationCounts, scoreBreakdown }`.
+- `validateAdjustment`: `{ isValid, errors, violations, introducedViolations, assignments, affectedTableIds, scoreBreakdown }`.
+
+### Commands Executed & Real Results
+- `npm install -D fast-check` → added 2 packages, 0 vulnerabilities (`fast-check` `^5.0.1`).
+- `npm run lint` (`eslint .`) → exit code `0`, 0 errors, 0 warnings.
+- `npm test` (`vitest run`) → exit code `0`, **15 test files passed, 70 tests passed** (`domain`: 8 files / 39 tests; `validator`: 7 files / 31 tests).
+- `npm run test:validator` → exit code `0`, **7 test files passed, 31 tests passed**.
+- `npm run test:domain` → exit code `0`, **8 test files passed, 39 tests passed**.
+- ESLint module-boundary negative check (`"import '@shaadi/optimizer';" | npx eslint --stdin --stdin-filename packages/validator/src/__boundary_check__.js`) → exit code `1` (`no-restricted-imports`).
+- `npm run measure:validator` (Node `v24.16.0`, CPU `13th Gen Intel(R) Core(TM) i5-1340P`, default 400-guest sample wedding, 20 runs after 3 warmups, naive plan with 57 violations, `feasibilityOutcome: "FEASIBLE"`):
+  - `checkFeasibility`: median `1.9 ms`, p95 `3.08 ms`, max `3.09 ms`
+  - `validatePlan`: median `1.085 ms`, p95 `2.556 ms`, max `2.604 ms`
+  - `scorePlan`: median `0.378 ms`, p95 `0.789 ms`, max `0.932 ms`
+  - `validateAdjustment`: median `1.699 ms`, p95 `3.3 ms`, max `3.395 ms`
+
+### Documentation Consistency Check
+- Cross-checked all four documents:
+  - `PROJECT_CONTEXT.md` updated for M3 completion, `fast-check`, scripts, and M4 as next milestone.
+  - `PROJECT_REQUIREMENTS.md` reviewed: no requirement definitions, weights, or priorities changed; clarified empty-applicable score (`100`) and `ideal_f = 0` edge case (`1`); `FR-15` remains `In Progress`, all other FRs remain `Not Started`.
+  - `ARCHITECTURE.md` updated for validator actual files, `checkMove` signature, deferred `delta`, `checkFeasibility`/`validatePlan`/`validateAdjustment` result contracts and full-revalidation decision, Layer 2–5 test status, and M3 `Completed`.
+  - Relative markdown links verified across all four files.
+
+### Known Issues & Limitations
+- `F6`–`F8` conflict clique checks are sound but incomplete (verified with a 5-cycle graph on 2 tables returning `FEASIBLE` rather than false `INFEASIBLE`).
+- Soft-preference incremental `delta(state, move)` methods depend on the optimizer's `state.js` and are deferred to M4.
+- `validateAdjustment` runs full `O(G + T + C + A)` `validatePlan` rather than table-local incremental checks; measured at `1.699 ms` median on 400 guests, so optimization is unnecessary unless profiling indicates otherwise.
+- `validatePlan` assumes callers provide an `IV`-valid snapshot (calling `checkFeasibility` or `validateEventSnapshot` enforces `IV-01`..`IV-06`).
+- `packages/optimizer`, `packages/persistence`, `packages/backend`, `apps/web`, `infra/`, and `e2e/` remain M2 placeholders (M4 has not been started).
+
+### Next Milestone
+**M4 — Seating Optimizer** (`packages/optimizer`): implement Mulberry32 PRNG, incremental solver state and `delta` scorers, constructive + bounded repair initialization, simulated annealing (relocate, swap, family-block), seat assigner, incremental/full re-optimizer, `PlanDiff`, explanations, determinism tests, and 400-guest benchmark.

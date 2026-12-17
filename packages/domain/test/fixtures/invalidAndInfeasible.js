@@ -135,7 +135,7 @@ export function buildInfeasibleFixtures() {
     createTable({ id: fixedId(ID_PREFIX.TABLE, 402), eventId: f4Event.id, label: 'N1', capacity: 10, wheelchairSlots: 8, zone: TABLE_ZONE.NEUTRAL }),
   ];
 
-  // F5: warm seats including wheelchair overflow (5 warm-required + 4 wheelchair-only, 8 warm seats with 2 wc, 1 non-warm wc)
+  // F5: warm seats including wheelchair overflow (5 warm-required + 4 wheelchair-only, 7 warm seats with 3 wc, 1 non-warm wc -> 5 + (4-1) = 8 > 7)
   const f5Event = mkEvent(105, 'F5 Warm Overflow Deficit');
   const f5Guests = [
     ...Array.from({ length: 5 }, (_, i) =>
@@ -146,7 +146,7 @@ export function buildInfeasibleFixtures() {
     ),
   ];
   const f5Tables = [
-    createTable({ id: fixedId(ID_PREFIX.TABLE, 501), eventId: f5Event.id, label: 'W1', capacity: 8, wheelchairSlots: 3, zone: TABLE_ZONE.WARM }),
+    createTable({ id: fixedId(ID_PREFIX.TABLE, 501), eventId: f5Event.id, label: 'W1', capacity: 7, wheelchairSlots: 3, zone: TABLE_ZONE.WARM }),
     createTable({ id: fixedId(ID_PREFIX.TABLE, 502), eventId: f5Event.id, label: 'N1', capacity: 10, wheelchairSlots: 1, zone: TABLE_ZONE.NEUTRAL }),
   ];
 

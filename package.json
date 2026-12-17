@@ -15,12 +15,15 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:domain": "vitest run --project domain",
+    "test:validator": "vitest run --project validator",
+    "measure:validator": "node packages/validator/scripts/measure-400.js",
     "lint": "eslint .",
     "check": "npm run lint && npm test"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "eslint": "^10.17.0",
+    "fast-check": "^5.0.1",
     "globals": "^17.15.0",
     "vitest": "^5.1.2"
   }

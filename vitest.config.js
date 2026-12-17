@@ -10,6 +10,13 @@ export default defineConfig({
           environment: 'node',
         },
       },
+      {
+        test: {
+          name: 'validator',
+          include: ['packages/validator/test/**/*.test.js'],
+          environment: 'node',
+        },
+      },
     ],
   },
 });

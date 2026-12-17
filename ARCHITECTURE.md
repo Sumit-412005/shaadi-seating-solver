@@ -2,7 +2,7 @@
 
 > **Related Documents**: [PROJECT_CONTEXT.md](./PROJECT_CONTEXT.md) | [PROJECT_REQUIREMENTS.md](./PROJECT_REQUIREMENTS.md) | [DEVELOPMENT_LOG.md](./DEVELOPMENT_LOG.md)
 >
-> **Last reviewed**: 2026-12-18 (M2 — Monorepo Scaffolding & Domain Layer). Requirement IDs (`FR-*`, `HC-*`, `IV-*`, `SP-*`, `NFR-*`, `AC-*`, `DR-*`, `OD-*`) are defined in [PROJECT_REQUIREMENTS.md](./PROJECT_REQUIREMENTS.md).
+> **Last reviewed**: 2026-12-18 (M3 — Constraint Validator). Requirement IDs (`FR-*`, `HC-*`, `IV-*`, `SP-*`, `NFR-*`, `AC-*`, `DR-*`, `OD-*`) are defined in [PROJECT_REQUIREMENTS.md](./PROJECT_REQUIREMENTS.md).
 
 ---
 
@@ -67,8 +67,8 @@ Boundaries are enforced with ESLint **flat config** (`eslint.config.js`) using p
 
 ### 2.1 Extension Points (avoiding rewrites)
 
-- **Hard constraints** are registered in `validator/src/constraints/index.js` as objects `{ id, checkPlan(ctx) → violations[], checkMove(state, move) → violation|null }`. Adding a constraint means adding one module plus tests; the optimizer calls the registry, never constraint-specific code, for move legality.
-- **Soft preferences** are registered as `{ id, defaultWeights, isApplicable(ctx), score(ctx) → [0,1], delta(state, move) → number }`. Normalization (requirements §3.1) needs no change when a preference is added.
+- **Hard constraints** are registered in `validator/src/constraints/index.js` as objects `{ id, codes, description, checkPlan(ctx) → Violation[], checkMove(ctx, move) → Violation|null }`, where `move` is `{ guestId, toTableId, tableGuestIds, availableWheelchairSeats? }`. Adding a constraint means adding one module plus tests; the optimizer calls the registry, never constraint-specific code, for move legality.
+- **Soft preferences** are registered in `validator/src/preferences/index.js` as `{ id, defaultWeights, isApplicable(ctx), score(ctx) → [0,1] }`. Incremental `delta(state, move)` methods depend on the optimizer's `state.js` and are deferred to M4. Normalization (requirements §3.1) needs no change when a preference is added.
 - **Persistence is replaceable**: backend services depend on repository interfaces (JSDoc `@typedef` ports: `EventRepository`, `GuestRepository`, `PlanRepository`, …) injected at handler construction. An in-memory implementation backs service tests; DynamoDB is one adapter.
 - **Physical seats**: seats are currently numbered `1..capacity` around a ring (adjacency = `seat ± 1 mod capacity`). A future `Table.seats[]` with coordinates can replace the ring adjacency function without changing assignments (`tableId`, `seatNumber`).
 
@@ -76,7 +76,7 @@ Boundaries are enforced with ESLint **flat config** (`eslint.config.js`) using p
 
 ## 3. Monorepo & Planned Folder Structure
 
-As of M2, root configuration, all workspace package manifests (`@shaadi/domain`, `@shaadi/validator`, `@shaadi/optimizer`, `@shaadi/persistence`, `@shaadi/backend`, `@shaadi/web`), `infra/` and `e2e/` placeholders, and the complete `packages/domain` implementation and tests exist. Other packages currently contain placeholder `src/index.js` entrypoints to be filled in M3–M8.
+As of M3, root configuration, all workspace package manifests (`@shaadi/domain`, `@shaadi/validator`, `@shaadi/optimizer`, `@shaadi/persistence`, `@shaadi/backend`, `@shaadi/web`), `infra/` and `e2e/` placeholders, and the complete `packages/domain` and `packages/validator` implementations and test suites exist. Downstream packages (`optimizer`, `persistence`, `backend`, `apps/web`) contain placeholder `src/index.js` entrypoints to be filled in M4–M8.
 
 ```text
 shaadi-seating-solver/
@@ -87,7 +87,7 @@ shaadi-seating-solver/
 ├── DEVELOPMENT_LOG.md
 ├── package.json                    # npm workspaces root + shared scripts
 ├── eslint.config.js                # ESLint flat config incl. module-boundary rules
-├── vitest.config.js                # Vitest projects config (domain active in M2)
+├── vitest.config.js                # Vitest projects config (domain + validator active in M3)
 ├── packages/
 │   ├── domain/
 │   │   ├── package.json
@@ -106,18 +106,25 @@ shaadi-seating-solver/
 │   │   │   └── errors.js
 │   │   └── test/                   # enums, ids, models, inputValidity, canonicalize, utils,
 │   │                               # wedding400 + fixtures/invalidAndInfeasible.js
-│   ├── validator/                  # M3 target (placeholder in M2)
+│   ├── validator/                  # M3 complete
 │   │   ├── package.json
+│   │   ├── scripts/
+│   │   │   └── measure-400.js      # 400-guest validator/scorer timing script
 │   │   ├── src/
 │   │   │   ├── index.js
-│   │   │   ├── feasibility.js      # F1–F8
-│   │   │   ├── constraints/        # one module per HC + registry (index.js)
-│   │   │   ├── preferences/        # one module per SP + registry + normalization
+│   │   │   ├── context.js          # buildValidationContext
+│   │   │   ├── violations.js       # makeViolation, sortViolations, violationKey
+│   │   │   ├── locks.js            # auditLockedAssignments
+│   │   │   ├── feasibility.js      # F1–F8 + findGreedyConflictClique
+│   │   │   ├── constraints/        # hc01..hc07 + registry (index.js)
+│   │   │   ├── preferences/        # sp01..sp05 + normalize.js + registry (index.js)
+│   │   │   ├── scorePlan.js
 │   │   │   ├── validatePlan.js
 │   │   │   └── validateAdjustment.js
 │   │   └── test/
-│   │       ├── unit/
-│   │       └── property/           # fast-check property tests
+│   │       ├── helpers/builders.js
+│   │       ├── unit/               # feasibility, constraints, preferences, validatePlan, validateAdjustment, performance
+│   │       └── property/           # fast-check property + brute-force oracle tests
 │   ├── optimizer/
 │   │   ├── package.json
 │   │   ├── src/
@@ -567,17 +574,17 @@ Runs on the canonical snapshot after `IV-*` validation. Locked assignments (re-o
 
 `F1`–`F5` are intended to be **exact** for the capacity/zone/wheelchair counting sub-problem when there are no conflicts or locks (within a zone class, any count-feasible distribution can be realised table by table). This claim must be confirmed by property tests against a brute-force solver on small instances (§13) before being relied on in documentation for users. `F6`–`F8` are sound (a found clique is a real proof) but incomplete (not finding one proves nothing).
 
-**Warnings** (non-blocking): `PENDING_DEMAND_EXCEEDS_SPARE` (pending guests vs spare seats, spare warm seats and spare wheelchair seats), `HIGH_CONFLICT_DEGREE`, `WARM_PREFERENCE_DEMAND_EXCEEDS_SUPPLY`, `NO_CONFIRMED_GUESTS`.
+**Warnings** (non-blocking): `PENDING_DEMAND_EXCEEDS_SPARE` (emitted per category `SEATS`, `WARM_SEATS`, `WHEELCHAIR_SEATS` when spare ≥ 0 and pending demand exceeds spare), `HIGH_CONFLICT_DEGREE` (confirmed guests with confirmed-conflict degree ≥ `tables.length`), `WARM_PREFERENCE_DEMAND_EXCEEDS_SUPPLY`, `NO_CONFIRMED_GUESTS`.
 
-Returns `{ feasible, blockers: [{ check, required, available, deficit, guestIds? }], warnings, stats }`.
+If `IV-*` validation fails, returns `{ outcome: 'INVALID_INPUT', feasible: false, inputErrors, checks: [], blockers: [], warnings: [], stats: null }`. Otherwise returns `{ outcome: 'FEASIBLE'|'INFEASIBLE', feasible, inputErrors: [], checks: [{ check, status: 'PASSED'|'FAILED', required, available, deficit, message, guestIds?, largestCliqueSize? }], blockers: [{ check, required, available, deficit, guestIds? }], warnings, stats }`.
 
-### 7.2 `validatePlan({ snapshot, assignments })`
+### 7.2 `validatePlan({ snapshot, assignments, mode?, weights?, baselineAssignments? })`
 
-Runs every registered hard constraint (`HC-01`..`HC-07`) in `O(G + T + C + A)` with hash maps, returning `{ isValid, violations[], scoreBreakdown }`. It is the single source of truth used by the optimizer postcondition, `VerifyStagedPlan`, plan activation, `/validate` and manual adjustments.
+Builds a canonical `ValidationContext` (callers pass an IV-valid snapshot) and runs every registered hard constraint (`HC-01`..`HC-07`) in `O(G + T + C + A)` with hash maps, returning `{ isValid, violations[], violationCounts, scoreBreakdown }`. Each violation is `{ constraintId, code, message, guestIds[], tableId, seatNumber }` sorted deterministically. It is the single source of truth used by the optimizer postcondition, `VerifyStagedPlan`, plan activation, `/validate` and manual adjustments.
 
-### 7.3 `validateAdjustment({ snapshot, assignments, adjustment })` (`P1`)
+### 7.3 `validateAdjustment({ snapshot, assignments, adjustment, mode?, weights?, baselineAssignments? })` (`P1`)
 
-Applies a `MOVE`/`SWAP`/`TOGGLE_LOCK` to a copy and checks affected tables in `O(tableSize + guestDegree)` for instant UI feedback. The backend always follows with full `validatePlan` before persisting.
+Accepts `MOVE` (`{ type: 'MOVE', guestId, toTableId, toSeatNumber }`), `SWAP` (`{ type: 'SWAP', guestIdA, guestIdB }`), or `TOGGLE_LOCK` (`{ type: 'TOGGLE_LOCK', guestId, isLocked? }`). Checks lock and input errors (`UNKNOWN_ADJUSTMENT_TYPE`, `MISSING_FIELD`, `GUEST_NOT_ASSIGNED`, `GUEST_ASSIGNMENT_AMBIGUOUS`, `GUEST_LOCKED`, `SEAT_LOCKED`, `SAME_GUEST`), applies the change to a canonical copy, and runs full `validatePlan` before/after (measured at `1.699 ms` median on 400 guests, making table-local incremental validation unnecessary). Returns `{ isValid, errors, violations, introducedViolations, assignments, affectedTableIds, scoreBreakdown }`.
 
 ---
 
@@ -787,9 +794,9 @@ DynamoDB transactions are authorized on their **underlying item actions** (verif
 
 ## 13. Testing & Debugging Strategy
 
-> **Verification policy**: tests are reported as passing only after they have actually been executed against implemented code. As of M2, Layer 1 (`packages/domain` unit tests) is implemented and passing under Vitest 5; Layers 2–14 remain planned for M3–M8.
+> **Verification policy**: tests are reported as passing only after they have actually been executed against implemented code. As of M3, Layers 1–4 and validator parts of Layer 5 (`F1`–`F5` brute-force exactness, `F1`–`F8` soundness, `validatePlan` invariants, determinism, and score bounds) are implemented and passing (`15` files, `70` tests). Layer 5 items (a)/(d-optimizer)/(e) and Layers 6–14 remain planned for M4–M8.
 
-Installed in M2: ESLint 10 (`eslint`, `@eslint/js`, `globals`), Vitest 5 (`vitest`). Planned for M3+: `fast-check` (property tests), `aws-sdk-client-mock`, React Testing Library + jsdom, Playwright, optional DynamoDB Local (Docker).
+Installed through M3: ESLint 10 (`eslint`, `@eslint/js`, `globals`), Vitest 5 (`vitest`), `fast-check` (`^5.0.1`). Planned for M5+: `aws-sdk-client-mock`, React Testing Library + jsdom, Playwright, optional DynamoDB Local (Docker).
 
 | # | Layer | Tool | What is tested | Milestone |
 | :--- | :--- | :--- | :--- | :--- |
@@ -843,7 +850,7 @@ Installed in M2: ESLint 10 (`eslint`, `@eslint/js`, `globals`), Vitest 5 (`vites
 | :--- | :--- | :--- | :--- |
 | **M1** | Architecture & docs | Four authoritative documents; Task 2 independent review | **Completed** (review 2026-12-18) |
 | **M2** | Monorepo scaffolding & domain | npm workspaces, `eslint.config.js` boundaries, `vitest.config.js` projects, `packages/domain` (enums, models, IDs, `IV-*`, canonicalization, utilities, `generateSampleWedding`) + tests | **Completed** (2026-12-18) |
-| **M3** | Validator | `F1`–`F8`, `HC-01`..`HC-07` registry, `SP-01`..`SP-05` + normalization, `validatePlan`, `validateAdjustment` + unit/property tests | Not Started |
+| **M3** | Validator | `F1`–`F8`, `HC-01`..`HC-07` registry, `SP-01`..`SP-05` + normalization, `validatePlan`, `validateAdjustment` + unit/property tests | **Completed** (2026-12-18) |
 | **M4** | Optimizer | PRNG, state, constructive + repair, annealing (relocate/swap/family-block), seat assigner, re-optimizer, diff, explanations + determinism tests + 400-guest benchmark | Not Started |
 | **M5** | Persistence & backend | Repositories, batch writer, transactions, staged plans, import, services, HTTP router, Step Functions task handlers + tests | Not Started |
 | **M6** | AWS infrastructure | `template.yaml`, ASL definition, Cognito, IAM, `amplify.yml`; dev deployment; AWS integration tests | Not Started |

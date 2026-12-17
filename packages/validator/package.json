@@ -6,6 +6,9 @@
   "exports": {
     ".": "./src/index.js"
   },
+  "scripts": {
+    "test": "vitest run"
+  },
   "dependencies": {
     "@shaadi/domain": "0.1.0"
   }
