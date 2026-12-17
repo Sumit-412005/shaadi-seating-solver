@@ -1,69 +1,76 @@
 # Shaadi Seating Solver — Technical Architecture
 
 > **Related Documents**: [PROJECT_CONTEXT.md](./PROJECT_CONTEXT.md) | [PROJECT_REQUIREMENTS.md](./PROJECT_REQUIREMENTS.md) | [DEVELOPMENT_LOG.md](./DEVELOPMENT_LOG.md)
+>
+> **Last reviewed**: 2026-12-18 (Task 2 — Independent Architecture Review). Requirement IDs (`FR-*`, `HC-*`, `IV-*`, `SP-*`, `NFR-*`, `AC-*`, `DR-*`, `OD-*`) are defined in [PROJECT_REQUIREMENTS.md](./PROJECT_REQUIREMENTS.md).
 
 ---
 
 ## 1. System Architecture Overview
 
-Shaadi Seating Solver follows a **modular clean-architecture monorepo** built entirely in **JavaScript (ES Modules + JSDoc)**. The computational core (domain, constraint validator, and seating optimizer) is completely isolated from the React browser UI and from AWS infrastructure.
+Shaadi Seating Solver is a **modular monorepo** written in **JavaScript (ES Modules + JSDoc)**. The computational core (domain, validator, optimizer) is pure JavaScript with no dependency on React or AWS, so it runs identically in unit tests, in AWS Lambda and (validator only) in the browser.
 
 ```mermaid
 flowchart TB
-    User["Wedding Planner / Host (Browser)"]
-    Amplify["AWS Amplify Hosting<br/>(apps/web: React + Vite + Tailwind)"]
-    Cognito["Amazon Cognito User Pool<br/>(JWT Authentication)"]
-    APIGW["Amazon API Gateway<br/>(HTTP API v2 + JWT Authorizer)"]
+    User["Planner / Host (Browser)"]
+    Amplify["AWS Amplify Hosting<br/>apps/web (React + Vite + Tailwind)"]
+    Cognito["Amazon Cognito User Pool"]
+    APIGW["Amazon API Gateway HTTP API<br/>JWT authorizer"]
+    ApiFn["ApiFunction (Lambda)<br/>packages/backend HTTP router"]
 
-    subgraph Compute["AWS Lambda (Node.js 24.x ESM, ARM64)"]
-        CRUDLambda["Event / Guest / Table / Plan<br/>API Handlers (packages/backend)"]
-        OptTrigger["Optimization Trigger &<br/>Status Handlers (packages/backend)"]
+    subgraph SFN["AWS Step Functions — OptimizationWorkflow (Standard)"]
+        S1["LoadAndCheckFeasibility"]
+        C1{"check outcome"}
+        S2["OptimizeAndStagePlan"]
+        C2{"solve outcome"}
+        S3["VerifyStagedPlan"]
+        S4["FinalizeJob"]
+        SF["MarkJobFailed (Catch)"]
     end
 
-    subgraph SFN["AWS Step Functions (Standard Workflow)"]
-        LoadVal["1. LoadAndValidateInput"]
-        Choice{"IsFeasible?"}
-        Infeasible["MarkJobInfeasible"]
-        RunOpt["2. RunOptimization<br/>(packages/optimizer)"]
-        VerifyPersist["3. VerifyAndPersistPlan<br/>(packages/validator + persistence)"]
-        FailHandler["MarkJobFailed"]
-    end
-
-    DDB["Amazon DynamoDB<br/>(ShaadiSeatingTable - Single Table)"]
+    DDB[("Amazon DynamoDB<br/>single table + 1 GSI")]
+    CW["Amazon CloudWatch Logs"]
 
     User --> Amplify
     User --> Cognito
-    Amplify -->|"HTTPS + Bearer JWT (/api/v1)"| APIGW
-    APIGW -->|"JWT Verified"| CRUDLambda
-    APIGW -->|"JWT Verified"| OptTrigger
-    CRUDLambda --> DDB
-    OptTrigger -->|"StartExecution"| SFN
-    OptTrigger --> DDB
-    LoadVal --> DDB
-    LoadVal --> Choice
-    Choice -->|"No"| Infeasible --> DDB
-    Choice -->|"Yes"| RunOpt --> VerifyPersist --> DDB
-    RunOpt -.->|"Catch Error"| FailHandler --> DDB
-    VerifyPersist -.->|"Catch Error"| FailHandler
+    Amplify -->|"HTTPS + Bearer JWT"| APIGW --> ApiFn
+    ApiFn --> DDB
+    ApiFn -->|"StartExecution {jobId, eventId}"| S1
+    S1 --> C1
+    C1 -->|"FEASIBLE"| S2
+    C1 -->|"INFEASIBLE / INVALID_INPUT"| S4
+    S2 --> C2
+    C2 -->|"STAGED"| S3 --> S4
+    C2 -->|"NO_SOLUTION_FOUND / INFEASIBLE"| S4
+    S1 & S2 & S3 & S4 -.->|"Catch States.ALL"| SF
+    S1 & S2 & S3 & S4 & SF --> DDB
+    ApiFn & SFN --> CW
 ```
+
+**Key principle**: Step Functions passes only identifiers and small outcome codes between states. Every task loads what it needs from DynamoDB and writes large results (assignments, reports) directly to DynamoDB (`ADR-008`).
 
 ---
 
 ## 2. Module Independence & Dependency Rules
 
-The codebase is partitioned into **seven independent modules** enforced via npm workspaces and strict import boundaries:
-
-| Module | Path | Responsibility | Allowed Dependencies | Forbidden Dependencies |
+| Module | Path | Responsibility | Allowed dependencies | Forbidden |
 | :--- | :--- | :--- | :--- | :--- |
-| **1. Domain Models** | `packages/domain` | Entities, enums, ID helpers, factory constructors, JSDoc typedefs, schema assertions. | None (pure JS standard library only) | React, Vite, AWS SDK, `validator`, `optimizer`, `persistence`, `backend` |
-| **2. Constraint Validator** | `packages/validator` | Hard constraint validation (`HC-01`..`HC-07`), soft preference scoring (`SP-01`..`SP-05`), feasibility pre-check, manual move delta validation. | `packages/domain` | React, Vite, AWS SDK, `optimizer`, `persistence`, `backend` |
-| **3. Seating Optimizer** | `packages/optimizer` | Deterministic seeded PRNG, constructive solver, repair, multi-start Simulated Annealing, incremental RSVP re-optimizer, explanation & diff generators. | `packages/domain`, `packages/validator` | **React, Vite, DOM, AWS SDK, `persistence`, `backend`** |
-| **4. Persistence Layer** | `packages/persistence` | DynamoDB client wrapper (AWS SDK v3), single-table key builders, entity repositories, optimistic locking, `TransactWriteItems` & batch operations. | `packages/domain`, `@aws-sdk/client-dynamodb`, `@aws-sdk/lib-dynamodb` | React, `optimizer`, HTTP/API Gateway event types |
-| **5. Backend Services** | `packages/backend` | Application use-case services, request/response DTO mappers, API Gateway Lambda handlers, Step Functions task handlers. | `packages/domain`, `packages/validator`, `packages/optimizer`, `packages/persistence`, `@aws-sdk/client-sfn` | React, Vite, DOM |
-| **6. Frontend** | `apps/web` | React + Vite + Tailwind SPA: dashboard, CRUD forms, drag-and-drop seat adjustment with instant client preview, RSVP diff view, history/explanations. | `packages/domain`, `packages/validator`, React, Tailwind, Lucide/UI libs | **AWS SDK (`@aws-sdk/*`), `packages/persistence`, `packages/backend`, direct `optimizer` execution in prod API flows** |
-| **7. AWS Infrastructure** | `infra/` | AWS SAM template, Step Functions ASL JSON, Cognito config, IAM policies, Amplify build spec. | CloudFormation / SAM / ASL | Application runtime code |
+| **Domain** | `packages/domain` | Enums, entity factories, ID helpers, input validity rules `IV-01`..`IV-06`, canonicalization, deterministic sample-wedding generator. | none | React, DOM, Vite, `@aws-sdk/*`, any other workspace package |
+| **Validator** | `packages/validator` | Feasibility checks `F1`–`F8`, `validatePlan` (`HC-01`..`HC-07`), scoring `SP-01`..`SP-05`, manual-adjustment checks. | `domain` | React, DOM, `@aws-sdk/*`, `optimizer`, `persistence`, `backend` |
+| **Optimizer** | `packages/optimizer` | Seeded PRNG, solver state, constructive + repair, simulated annealing, seat assignment, incremental re-optimizer, explanations, `PlanDiff`. | `domain`, `validator` | React, DOM, `@aws-sdk/*`, `persistence`, `backend` |
+| **Persistence** | `packages/persistence` | DynamoDB repositories implementing repository interfaces, key builders, batch writer, transactions. | `domain`, `@aws-sdk/client-dynamodb`, `@aws-sdk/lib-dynamodb` | React, `optimizer`, `backend`, API Gateway event types |
+| **Backend** | `packages/backend` | Use-case services, HTTP router/handlers, Step Functions task handlers, auth helpers. | `domain`, `validator`, `optimizer`, `persistence`, `@aws-sdk/client-sfn`, `@aws-sdk/client-lambda` | React, DOM |
+| **Frontend** | `apps/web` | React SPA, API client, dashboard, forms, import, CSV export. | `domain`, `validator`, React, Tailwind, `aws-amplify` (**`aws-amplify/auth` only**, for Cognito sign-in), icon library | `@aws-sdk/*` (direct), `persistence`, `backend`, `optimizer` |
+| **Infrastructure** | `infra/` | SAM template, state machine definition, `amplify.yml`. | SAM / CloudFormation / ASL | application runtime code |
 
-> **Architectural Invariant**: `packages/validator` and `packages/optimizer` execute identically inside Node.js unit tests, AWS Lambda, and (for `validator` preview) the browser.
+Boundaries are enforced with ESLint **flat config** (`eslint.config.js`) using per-directory `no-restricted-imports` rules, plus explicit `dependencies` in each workspace `package.json`.
+
+### 2.1 Extension Points (avoiding rewrites)
+
+- **Hard constraints** are registered in `validator/src/constraints/index.js` as objects `{ id, checkPlan(ctx) → violations[], checkMove(state, move) → violation|null }`. Adding a constraint means adding one module plus tests; the optimizer calls the registry, never constraint-specific code, for move legality.
+- **Soft preferences** are registered as `{ id, defaultWeights, isApplicable(ctx), score(ctx) → [0,1], delta(state, move) → number }`. Normalization (requirements §3.1) needs no change when a preference is added.
+- **Persistence is replaceable**: backend services depend on repository interfaces (JSDoc `@typedef` ports: `EventRepository`, `GuestRepository`, `PlanRepository`, …) injected at handler construction. An in-memory implementation backs service tests; DynamoDB is one adapter.
+- **Physical seats**: seats are currently numbered `1..capacity` around a ring (adjacency = `seat ± 1 mod capacity`). A future `Table.seats[]` with coordinates can replace the ring adjacency function without changing assignments (`tableId`, `seatNumber`).
 
 ---
 
@@ -75,198 +82,193 @@ shaadi-seating-solver/
 ├── PROJECT_REQUIREMENTS.md
 ├── ARCHITECTURE.md
 ├── DEVELOPMENT_LOG.md
-├── package.json                          # npm workspaces root + shared test/lint scripts
-├── .eslintrc.cjs                         # Enforces ESM JS rules + module boundary restrictions
+├── package.json                    # npm workspaces root + shared scripts
+├── eslint.config.js                # ESLint flat config incl. module-boundary rules
+├── vitest.workspace.js             # Vitest projects for each package
 ├── packages/
 │   ├── domain/
 │   │   ├── package.json
 │   │   ├── src/
 │   │   │   ├── index.js
-│   │   │   ├── enums.js                  # RSVP_STATUS, TABLE_ZONE, SLOT_TYPE, RELATION_TYPE, JOB_STATUS, etc.
-│   │   │   ├── models/
-│   │   │   │   ├── weddingEvent.js
-│   │   │   │   ├── family.js
-│   │   │   │   ├── guest.js
-│   │   │   │   ├── relationship.js       # Canonical symmetric pair normalization (guestA < guestB)
-│   │   │   │   ├── table.js
-│   │   │   │   ├── seatingPlan.js
-│   │   │   │   ├── seatAssignment.js
-│   │   │   │   ├── optimizationJob.js
-│   │   │   │   └── historyEntry.js
-│   │   │   └── errors.js                 # DomainValidationError, InfeasibleError, ConflictError
+│   │   │   ├── enums.js
+│   │   │   ├── ids.js              # prefix_ULID + deterministic import IDs
+│   │   │   ├── canonicalize.js     # stable sort of entities for determinism
+│   │   │   ├── inputValidity.js    # IV-01..IV-06
+│   │   │   ├── models/             # weddingEvent, family, guest, relationship, table,
+│   │   │   │                       # seatingPlan, seatAssignment, optimizationJob,
+│   │   │   │                       # importJob, historyEntry
+│   │   │   ├── sampleData/
+│   │   │   │   └── wedding400.js   # generateSampleWedding({ seed }) — demo + benchmark fixture
+│   │   │   └── errors.js
 │   │   └── test/
-│   │       └── domain.test.js
 │   ├── validator/
 │   │   ├── package.json
 │   │   ├── src/
 │   │   │   ├── index.js
-│   │   │   ├── feasibility.js            # Pre-solve O(G+T+C) capacity, compound WC+Warm & conflict checks
-│   │   │   ├── hardConstraints.js        # HC-01 through HC-07 checkers + incremental move validators
-│   │   │   ├── softPreferences.js        # SP-01 through SP-05 scorers + normalized breakdown
-│   │   │   └── validatePlan.js           # Unified plan validation entry point
+│   │   │   ├── feasibility.js      # F1–F8
+│   │   │   ├── constraints/        # one module per HC + registry (index.js)
+│   │   │   ├── preferences/        # one module per SP + registry + normalization
+│   │   │   ├── validatePlan.js
+│   │   │   └── validateAdjustment.js
 │   │   └── test/
-│   │       ├── feasibility.test.js
-│   │       ├── hardConstraints.test.js
-│   │       └── softPreferences.test.js
+│   │       ├── unit/
+│   │       └── property/           # fast-check property tests
 │   ├── optimizer/
 │   │   ├── package.json
 │   │   ├── src/
-│   │   │   ├── index.js
-│   │   │   ├── prng.js                   # Deterministic Mulberry32 seeded PRNG
-│   │   │   ├── state.js                  # Fast O(1)-lookup mutable solver state (table occupancy, family counts, conflicts)
-│   │   │   ├── constructive.js           # Phase 1: Most-constrained-first + bounded backtracking repair
-│   │   │   ├── simulatedAnnealing.js     # Phase 2: Multi-start SA + local search over feasible space
-│   │   │   ├── moveOperators.js          # Relocate, 1-1 swap, family/block swap, 3-way chain swap
-│   │   │   ├── seatSlotAssigner.js       # Phase 3: Wheelchair slots (1..wheelchairSlots) + adjacent family/friends
-│   │   │   ├── reoptimizer.js            # Incremental RSVP minimal-churn repair + Full mode router
-│   │   │   ├── explainer.js              # Phase 4: Per-guest explanation tags & PlanDiff generator
-│   │   │   └── optimizeSeating.js        # Public pure-JS facade
+│   │   │   ├── index.js            # optimizeSeating(), reoptimizeSeating()
+│   │   │   ├── prng.js             # Mulberry32
+│   │   │   ├── state.js            # incremental solver state
+│   │   │   ├── constructive.js     # Phase 1
+│   │   │   ├── annealing.js        # Phase 2
+│   │   │   ├── moves.js            # relocate, swap, family-block (P0); rotation (P2)
+│   │   │   ├── seatAssigner.js     # Phase 3
+│   │   │   ├── explainer.js        # Phase 4 explanations
+│   │   │   ├── planDiff.js
+│   │   │   └── reoptimizer.js
 │   │   └── test/
-│   │       ├── fixtures/
-│   │       │   └── wedding400.js         # Realistic 400-guest synthetic benchmark dataset
-│   │       ├── constructive.test.js
-│   │       ├── simulatedAnnealing.test.js
-│   │       ├── reoptimizer.test.js
+│   │       ├── unit/
+│   │       ├── property/
 │   │       ├── determinism.test.js
-│   │       └── benchmark400.test.js
+│   │       └── benchmark/
+│   │           └── wedding400.bench.js
 │   ├── persistence/
 │   │   ├── package.json
 │   │   ├── src/
 │   │   │   ├── index.js
-│   │   │   ├── dynamoClient.js           # AWS SDK v3 DynamoDBDocumentClient factory
-│   │   │   ├── keys.js                   # PK, SK, GSI1, GSI2 deterministic key builders
+│   │   │   ├── dynamoClient.js
+│   │   │   ├── keys.js
+│   │   │   ├── batchWriter.js      # 25-item chunks, UnprocessedItems retry, backoff + jitter
+│   │   │   ├── transactions.js     # TransactWriteItems helpers (<= 100 actions guard)
 │   │   │   └── repositories/
-│   │       ├── eventRepository.js
-│   │       ├── guestRepository.js
-│   │       ├── familyRepository.js
-│   │       ├── relationshipRepository.js
-│   │       ├── tableRepository.js
-│   │       ├── planRepository.js         # Snapshot, assignments batch read/write, atomic swaps
-│   │       ├── jobRepository.js
-│   │       └── historyRepository.js
+│   │   │       ├── eventRepository.js
+│   │   │       ├── familyRepository.js
+│   │   │       ├── guestRepository.js
+│   │   │       ├── relationshipRepository.js
+│   │   │       ├── tableRepository.js
+│   │   │       ├── planRepository.js
+│   │   │       ├── jobRepository.js
+│   │   │       ├── importRepository.js
+│   │   │       └── historyRepository.js
 │   │   └── test/
-│   │       └── repositories.test.js      # Mocked with aws-sdk-client-mock
-│   ├── backend/
-│   │   ├── package.json
-│   │   ├── src/
-│   │   │   ├── index.js
-│   │   │   ├── services/
-│   │   │   │   ├── eventService.js
-│   │   │   │   ├── guestService.js
-│   │   │   │   ├── tableService.js
-│   │   │   │   ├── planService.js        # Manual adjustment, locking, activation, validation
-│   │   │   │   └── optimizationService.js
-│   │   │   ├── handlers/
-│   │   │   │   ├── http/                 # API Gateway HTTP API v2 Lambda handlers
-│   │   │   │   │   ├── events.js
-│   │   │   │   │   ├── guests.js
-│   │   │   │   │   ├── families.js
-│   │   │   │   │   ├── relationships.js
-│   │   │   │   │   ├── tables.js
-│   │   │   │   │   ├── plans.js
-│   │   │   │   │   ├── optimize.js
-│   │   │   │   │   └── history.js
-│   │   │   │   └── stepFunctions/        # Step Functions task handlers
-│   │   │   │       ├── loadAndValidate.js
-│   │   │   │       ├── runOptimization.js
-│   │   │   │       ├── verifyAndPersist.js
-│   │   │   │       └── markJobStatus.js
-│   │   │   └── utils/
-│   │   │       ├── auth.js               # Extract & verify Cognito sub + event ownership
-│   │   │       └── httpResponse.js       # Standardized JSON + error envelope
-│   │   └── test/
-│   │       └── handlers.test.js
-│   └── apps/ (Note: apps/ lives at root beside packages/)
+│   │       ├── unit/               # aws-sdk-client-mock
+│   │       └── integration/        # DynamoDB Local (optional, Docker)
+│   └── backend/
+│       ├── package.json
+│       ├── src/
+│       │   ├── index.js
+│       │   ├── ports.js            # repository interface typedefs
+│       │   ├── services/           # event, guest, table, relationship, import,
+│       │   │                       # optimization, plan, history services
+│       │   ├── handlers/
+│       │   │   ├── http/
+│       │   │   │   ├── router.js   # single ApiFunction entry point
+│       │   │   │   └── routes/     # events, families, guests, relationships, tables,
+│       │   │   │                   # imports, optimization, plans, history, health
+│       │   │   ├── stepFunctions/
+│       │   │   │   ├── loadAndCheckFeasibility.js
+│       │   │   │   ├── optimizeAndStagePlan.js
+│       │   │   │   ├── verifyStagedPlan.js
+│       │   │   │   ├── finalizeJob.js
+│       │   │   │   └── markJobFailed.js
+│       │   │   └── async/
+│       │   │       └── cleanupEvent.js   # P1
+│       │   └── utils/              # auth, httpResponse, logger
+│       └── test/
+│           ├── unit/
+│           └── integration/
 ├── apps/
 │   └── web/
 │       ├── package.json
 │       ├── index.html
 │       ├── vite.config.js
-│       ├── tailwind.config.js
 │       ├── src/
 │       │   ├── main.jsx
 │       │   ├── App.jsx
-│       │   ├── api/                      # Typed-via-JSDoc fetch client for API Gateway
-│       │   ├── auth/                     # Cognito OIDC/Amplify auth integration
-│       │   ├── hooks/                    # Polling, optimistic seat preview, filters
+│       │   ├── api/                # fetch client (JSDoc-typed)
+│       │   ├── auth/               # aws-amplify/auth wrapper
+│       │   ├── hooks/              # job polling, filters, local validation preview
 │       │   ├── components/
 │       │   │   ├── layout/
-│       │   │   ├── floor/                # Interactive TableCard, SeatSlot, FloorGrid
-│       │   │   ├── guests/               # GuestSidebar, GuestModal, BulkImportModal, RSVPBadge
-│       │   │   ├── relationships/        # Conflict & Friend matrix/editor
-│       │   │   ├── optimization/         # OptimizeDrawer, FeasibilityBanner, PlanDiffModal
-│       │   │   └── history/              # HistoryTimeline, ExplanationPopover
-│       │   └── pages/
-│       │       ├── EventsPage.jsx
-│       │       ├── SeatingDashboardPage.jsx
-│       │       ├── GuestsAndFamiliesPage.jsx
-│       │       ├── TablesAndZonesPage.jsx
-│       │       └── HistoryPage.jsx
+│       │   │   ├── floor/          # TableCard, SeatSlot, FloorGrid
+│       │   │   ├── guests/         # GuestSidebar, GuestForm, ImportDialog, RsvpBadge
+│       │   │   ├── relationships/
+│       │   │   ├── optimization/   # OptimizePanel, FeasibilityBanner, PlanDiffSummary
+│       │   │   ├── history/        # P1
+│       │   │   └── export/         # P1 CSV
+│       │   └── pages/              # Events, SeatingDashboard, GuestsAndFamilies,
+│       │                           # TablesAndZones, History (P1)
 │       └── test/
-│           └── dashboard.test.jsx
+├── e2e/                            # Playwright end-to-end tests
 └── infra/
-    ├── template.yaml                     # AWS SAM template (DynamoDB, Cognito, HTTP API, Lambdas, SFN)
+    ├── template.yaml               # AWS SAM: DynamoDB, Cognito, HTTP API, Lambdas, state machine
     ├── samconfig.toml
-    ├── amplify.yml                       # AWS Amplify Hosting build config for apps/web
+    ├── amplify.yml
     └── statemachine/
         └── optimization-workflow.asl.json
 ```
+
+Tailwind is configured through the Vite plugin/CSS entry of the Tailwind version chosen at scaffolding time (M2/M7); no `tailwind.config.js` is mandated.
 
 ---
 
 ## 4. Domain Models & Enumerations (`packages/domain`)
 
 ### 4.1 Enumerations
-- `RSVP_STATUS`: `'CONFIRMED' | 'PENDING' | 'DECLINED'`
-- `TABLE_ZONE`: `'WARM' | 'NEUTRAL' | 'DRAFT_PRONE'`
-- `TABLE_SHAPE`: `'ROUND' | 'RECTANGLE' | 'HEAD'`
-- `SLOT_TYPE`: `'WHEELCHAIR' | 'STANDARD'`
-- `RELATION_TYPE`: `'CONFLICT' | 'FRIEND'`
-- `OPTIMIZATION_MODE`: `'FULL' | 'INCREMENTAL'`
-- `JOB_STATUS`: `'QUEUED' | 'VALIDATING' | 'RUNNING' | 'SUCCEEDED' | 'INFEASIBLE' | 'FAILED'`
-- `PLAN_STATUS`: `'DRAFT' | 'ACTIVE' | 'ARCHIVED'`
-- `HISTORY_ACTION`: `'PLAN_GENERATED' | 'PLAN_REOPTIMIZED' | 'PLAN_ACTIVATED' | 'MANUAL_MOVE' | 'MANUAL_SWAP' | 'SEAT_LOCK_TOGGLED' | 'RSVP_UPDATED'`
+- `RSVP_STATUS`: `CONFIRMED | PENDING | DECLINED`
+- `TABLE_ZONE`: `WARM | NEUTRAL | DRAFT_PRONE`
+- `TABLE_SHAPE`: `ROUND | RECTANGLE | HEAD`
+- `SLOT_TYPE`: `WHEELCHAIR | STANDARD` (derived: `seatNumber <= wheelchairSlots ⇒ WHEELCHAIR`)
+- `RELATION_TYPE`: `CONFLICT | FRIEND`
+- `FRIEND_PRIORITY`: `1 = NORMAL | 2 = HIGH | 3 = VERY_HIGH` (all soft)
+- `OPTIMIZATION_MODE`: `FULL | INCREMENTAL`
+- `JOB_STATUS`: `QUEUED | VALIDATING | RUNNING | VERIFYING | SUCCEEDED | INVALID_INPUT | INFEASIBLE | NO_SOLUTION_FOUND | FAILED`
+- `PLAN_STATUS`: `STAGING | DRAFT | ACTIVE | ARCHIVED | ABANDONED`
+- `TERMINATION_REASON`: `ITERATION_BUDGET | PLATEAU | SAFETY_TIMEOUT`
+- `EVENT_STATUS`: `ACTIVE | DELETING`
+- `IMPORT_STATUS`: `IN_PROGRESS | COMPLETED | PARTIAL_FAILURE`
+- `HISTORY_ACTION`: `PLAN_GENERATED | PLAN_REOPTIMIZED | PLAN_ACTIVATED | MANUAL_MOVE | MANUAL_SWAP | SEAT_LOCK_TOGGLED | RSVP_UPDATED | DATA_IMPORTED`
 
-### 4.2 Core Entities (JSDoc Schema Specification)
+### 4.2 Identifiers
+- Format `<prefix>_<ULID>` (`evt_`, `fam_`, `gst_`, `rel_`, `tbl_`, `pln_`, `job_`, `imp_`, `his_`). ULIDs sort chronologically.
+- **Imported entities** get deterministic IDs: `<prefix>_x` + first 25 base32 chars of `SHA-256(eventId | entityType | externalId)`, so the same row can never create two entities (`ADR-011`).
+- **Relationship ID**: `rel_<guestIdA>__<guestIdB>` with `guestIdA < guestIdB` (double underscore separator; ULIDs contain none).
+- **Plan created by a job**: `pln_<jobULID>` — deterministic per job so Step Functions retries overwrite the same items.
 
-#### `WeddingEvent`
+### 4.3 Entities (JSDoc specification)
+
 ```js
-/**
- * @typedef {Object} WeddingEvent
- * @property {string} id                 // ULID/UUID e.g. "evt_01J..."
- * @property {string} ownerId            // Cognito User Pool `sub`
- * @property {string} name               // e.g. "Sharma-Patel Reception"
- * @property {string} eventDate          // ISO-8601 date "2027-02-14"
+/** @typedef {Object} WeddingEvent
+ * @property {string} id                 // evt_...
+ * @property {string} ownerId            // Cognito sub
+ * @property {string} name
+ * @property {string} eventDate          // ISO date
  * @property {string} venueName
- * @property {number} defaultTableCapacity // e.g. 10
+ * @property {number} defaultTableCapacity
+ * @property {'ACTIVE'|'DELETING'} status
  * @property {string|null} activePlanId
- * @property {Object} optimizerDefaults  // { weights, timeBudgetMs, seed }
- * @property {number} version            // Optimistic locking counter (>= 1)
- * @property {string} createdAt          // ISO-8601 timestamp
+ * @property {number} dataVersion        // ++ on every guest/family/table/relationship change (ADR-010)
+ * @property {number} planCounter        // allocates SeatingPlan.planNumber
+ * @property {Object} optimizerDefaults  // { weights, budget: { restarts, iterationsPerRestart, incrementalIterations }, seed }
+ * @property {number} version            // optimistic lock for event metadata edits
+ * @property {string} createdAt
  * @property {string} updatedAt
  */
-```
 
-#### `Family`
-```js
-/**
- * @typedef {Object} Family
- * @property {string} id                 // "fam_..."
+/** @typedef {Object} Family
+ * @property {string} id                 // fam_...
  * @property {string} eventId
- * @property {string} name               // e.g. "Bride's Paternal Family"
- * @property {string} side               // "BRIDE" | "GROOM" | "MUTUAL" | "OTHER"
- * @property {string} colorTag           // Hex color for UI grouping
+ * @property {string} name
+ * @property {'BRIDE'|'GROOM'|'MUTUAL'|'OTHER'} side
+ * @property {string} colorTag           // UI only; never the sole indicator (NFR-07)
+ * @property {string|null} externalId
  * @property {number} version
  * @property {string} createdAt
  * @property {string} updatedAt
  */
-```
 
-#### `Guest`
-```js
-/**
- * @typedef {Object} Guest
- * @property {string} id                 // "gst_..."
+/** @typedef {Object} Guest
+ * @property {string} id                 // gst_...
  * @property {string} eventId
  * @property {string} firstName
  * @property {string} lastName
@@ -275,460 +277,574 @@ shaadi-seating-solver/
  * @property {boolean} requiresWheelchair
  * @property {boolean} requiresWarmSeating
  * @property {'WARM'|'NEUTRAL'|'DRAFT_PRONE'|null} preferredZone
- * @property {string} vipTier            // "NONE" | "VIP" | "HEAD_TABLE"
+ * @property {'NONE'|'VIP'|'HEAD_TABLE'} vipTier   // metadata only in MVP (OD-04)
  * @property {string} dietaryNotes
+ * @property {string|null} externalId
  * @property {number} version
  * @property {string} createdAt
  * @property {string} updatedAt
  */
-```
 
-#### `Relationship` (Symmetric, Normalized)
-Always stored with `guestIdA < guestIdB` lexicographically to prevent duplicate mirrored edges (`A-B` vs `B-A`).
-```js
-/**
- * @typedef {Object} Relationship
- * @property {string} id                 // Deterministic `${guestIdA}#${guestIdB}#${type}`
+/** @typedef {Object} Relationship      // one per unordered guest pair (IV-02)
+ * @property {string} id                 // rel_<guestIdA>__<guestIdB>
  * @property {string} eventId
- * @property {string} guestIdA           // Lexicographically smaller guest ID
- * @property {string} guestIdB           // Lexicographically larger guest ID
+ * @property {string} guestIdA           // lexicographically smaller
+ * @property {string} guestIdB
  * @property {'CONFLICT'|'FRIEND'} type
- * @property {number} priority           // 1 (normal) | 2 (high) | 3 (very high) for FRIEND; 3 for CONFLICT
+ * @property {1|2|3|null} priority       // FRIEND: 1|2|3; CONFLICT: null
  * @property {string} notes
  * @property {string} createdAt
  */
-```
 
-#### `Table`
-Dedicated wheelchair slots occupy seat numbers `1..wheelchairSlots`. Standard seats occupy `(wheelchairSlots + 1)..capacity`.
-```js
-/**
- * @typedef {Object} Table
- * @property {string} id                 // "tbl_..."
+/** @typedef {Object} Table
+ * @property {string} id                 // tbl_...
  * @property {string} eventId
- * @property {string} label              // e.g. "Table 01 - Lotus"
- * @property {number} capacity           // Total seats >= 1 (includes wheelchairSlots)
- * @property {number} wheelchairSlots    // 0 <= wheelchairSlots <= capacity
+ * @property {string} label
+ * @property {number} capacity           // 1..30, includes wheelchairSlots
+ * @property {number} wheelchairSlots    // seats 1..wheelchairSlots are WHEELCHAIR
  * @property {'WARM'|'NEUTRAL'|'DRAFT_PRONE'} zone
  * @property {'ROUND'|'RECTANGLE'|'HEAD'} shape
- * @property {number} positionX          // Floor canvas coordinate
- * @property {number} positionY
+ * @property {number|null} positionX
+ * @property {number|null} positionY
+ * @property {string|null} externalId
  * @property {number} version
  * @property {string} createdAt
  * @property {string} updatedAt
  */
-```
 
-#### `SeatingPlan` & `SeatAssignment`
-```js
-/**
- * @typedef {Object} SeatingPlan
- * @property {string} id                 // "pln_..."
+/** @typedef {Object} SeatingPlan
+ * @property {string} id                 // pln_...
  * @property {string} eventId
- * @property {number} planNumber         // Sequential 1, 2, 3...
- * @property {'DRAFT'|'ACTIVE'|'ARCHIVED'} status
- * @property {'FULL'|'INCREMENTAL'|'MANUAL'} sourceMode
- * @property {string|null} parentPlanId
+ * @property {number} planNumber
+ * @property {'STAGING'|'DRAFT'|'ACTIVE'|'ARCHIVED'|'ABANDONED'} status
+ * @property {'FULL'|'INCREMENTAL'} sourceMode
+ * @property {string|null} parentPlanId  // baseline for INCREMENTAL
  * @property {string|null} jobId
- * @property {number} seed
- * @property {Object} scoreBreakdown     // { total, familyScore, friendScore, zoneScore, balanceScore, stabilityScore }
- * @property {Object} validationSummary  // { isValid, hardViolationsCount, confirmedCount, seatedCount }
- * @property {Object|null} diffSummary   // { added, removed, moved, unchanged, churnRate }
- * @property {number} version
+ * @property {number} inputDataVersion   // event.dataVersion read before loading the snapshot
+ * @property {Object} inputCounts        // { guests, confirmed, tables, relationships }
+ * @property {number} expectedAssignmentCount
+ * @property {string} optimizerVersion   // semver of packages/optimizer
+ * @property {Object} solverRun          // { seed, budget, iterations, terminationReason, computeMs, deterministic }
+ * @property {Object} scoreBreakdown     // { total, components: { SP-01: s|null, ... }, weights }
+ * @property {Object} validationSummary  // { isValid, violationCount, confirmedCount, seatedCount, validatedAtDataVersion }
+ * @property {Object|null} diffSummary   // { added, removed, moved, reseated, unchanged, unlockedDueToInvalidity, churnRate }
+ * @property {number} version            // incremented by every manual adjustment (P1)
  * @property {string} createdAt
  * @property {string} updatedAt
  */
 
-/**
- * @typedef {Object} SeatAssignment
+/** @typedef {Object} SeatAssignment
  * @property {string} planId
  * @property {string} eventId
  * @property {string} guestId
  * @property {string} tableId
  * @property {number} seatNumber         // 1..table.capacity
- * @property {'WHEELCHAIR'|'STANDARD'} slotType
- * @property {boolean} isLocked          // Pinned against incremental re-opt moves
- * @property {Array<{code: string, message: string}>} explanations
+ * @property {'WHEELCHAIR'|'STANDARD'} slotType  // must match seatNumber (HC-07)
+ * @property {boolean} isLocked          // only set via FR-11 (P1); default false
+ * @property {Array<{code: string, message: string}>} explanations  // FR-13 (P1); [] allowed in MVP
  * @property {string} updatedAt
  */
-```
 
-#### `OptimizationJob` & `HistoryEntry`
-```js
-/**
- * @typedef {Object} OptimizationJob
- * @property {string} id                 // "job_..."
+/** @typedef {Object} OptimizationJob
+ * @property {string} id                 // job_...
  * @property {string} eventId
  * @property {string} ownerId
  * @property {'FULL'|'INCREMENTAL'} mode
  * @property {string|null} baselinePlanId
- * @property {'QUEUED'|'VALIDATING'|'RUNNING'|'SUCCEEDED'|'INFEASIBLE'|'FAILED'} status
- * @property {number} seed
- * @property {Object} weights
- * @property {Object|null} feasibilityReport
+ * @property {Object} options            // { seed, weights, budget, preserveLocked, activateOnSuccess }
+ * @property {string} status             // JOB_STATUS
+ * @property {Object|null} feasibilityReport  // capped at 64 KB (lists truncated with totals)
+ * @property {Object|null} diagnostics   // NO_SOLUTION_FOUND details, capped at 64 KB
  * @property {string|null} resultPlanId
+ * @property {string|null} errorCode
  * @property {string|null} errorMessage
- * @property {string|null} sfnExecutionArn
- * @property {number} durationMs
+ * @property {string|null} executionArn
+ * @property {Object} timings            // { queuedAt, startedAt, finishedAt, computeMs }
  * @property {string} createdAt
  * @property {string} updatedAt
  */
 
-/**
- * @typedef {Object} HistoryEntry
- * @property {string} id                 // ULID for chronological sorting
+/** @typedef {Object} ImportJob
+ * @property {string} id                 // imp_... (client-supplied ULID for idempotent retries)
+ * @property {string} eventId
+ * @property {'IN_PROGRESS'|'COMPLETED'|'PARTIAL_FAILURE'} status
+ * @property {Object} counts             // { requested, created, skippedExisting, failed } per entity type
+ * @property {Array<{entityType: string, externalId: string, reason: string}>} failures  // capped
+ * @property {string} createdAt
+ * @property {string} updatedAt
+ */
+
+/** @typedef {Object} HistoryEntry       // immutable (P1)
+ * @property {string} id                 // his_<ULID>
  * @property {string} eventId
  * @property {string|null} planId
  * @property {string} actorId            // Cognito sub or "SYSTEM_OPTIMIZER"
- * @property {string} action             // HISTORY_ACTION enum
+ * @property {string} action             // HISTORY_ACTION
  * @property {string} summary
- * @property {Object} details            // Structured before/after or PlanDiff summary
+ * @property {Object} details            // capped at 32 KB
  * @property {string} createdAt
  */
 ```
 
 ---
 
-## 5. Amazon DynamoDB Single-Table Schema (`ShaadiSeatingTable`)
+## 5. Amazon DynamoDB Single-Table Schema
 
-- **Table Name**: `ShaadiSeatingTable` (parameterized per stage: `shaadi-seating-{env}`)
-- **Billing Mode**: `PAY_PER_REQUEST` (On-Demand)
-- **Point-in-Time Recovery (PITR)**: Enabled
-- **Encryption**: AWS-managed KMS (`SSE_KMS` / default DynamoDB encryption at rest)
-- **Key Attributes**: `PK` (String), `SK` (String)
-- **Global Secondary Indexes**:
-  - `GSI1`: `GSI1PK` (String), `GSI1SK` (String) — Owner event listing, job lookups, RSVP status filtering
-  - `GSI2`: `GSI2PK` (String), `GSI2SK` (String) — Table-centric assignment queries (`PK = PLAN#<planId>` vs `GSI2PK = PLAN#<planId>#TABLE#<tableId>`)
+- **Table**: `shaadi-seating-<stage>`; **billing** on-demand (`PAY_PER_REQUEST`); **PITR** enabled; default encryption at rest.
+- **Keys**: `PK` (S), `SK` (S). **One GSI**: `GSI1` (`GSI1PK`, `GSI1SK`) for listing an owner's events.
 
-### 5.1 Entity Key Design
+### 5.1 Entity Keys
 
-| Entity | `PK` | `SK` | `GSI1PK` | `GSI1SK` | `GSI2PK` | `GSI2SK` |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **WeddingEvent** | `EVENT#<eventId>` | `METADATA` | `OWNER#<ownerId>` | `EVENT#<createdAt>#<eventId>` | — | — |
-| **Family** | `EVENT#<eventId>` | `FAMILY#<familyId>` | — | — | — | — |
-| **Guest** | `EVENT#<eventId>` | `GUEST#<guestId>` | `EVENT#<eventId>#RSVP#<rsvpStatus>` | `GUEST#<lastName>#<guestId>` | `EVENT#<eventId>#FAM#<familyId\|NONE>` | `GUEST#<guestId>` |
-| **Relationship** | `EVENT#<eventId>` | `REL#<guestIdA>#<guestIdB>#<type>` | — | — | — | — |
-| **Table** | `EVENT#<eventId>` | `TABLE#<tableId>` | — | — | — | — |
-| **SeatingPlan** | `EVENT#<eventId>` | `PLAN#<planId>` | `PLAN#<planId>` | `METADATA` | — | — |
-| **SeatAssignment** | `PLAN#<planId>` | `ASSIGN#<guestId>` | — | — | `PLAN#<planId>#TABLE#<tableId>` | `SEAT#<seatNumber_padded>` |
-| **OptimizationJob** | `EVENT#<eventId>` | `JOB#<createdAt>#<jobId>` | `JOB#<jobId>` | `METADATA` | — | — |
-| **HistoryEntry** | `EVENT#<eventId>` | `HISTORY#<createdAt>#<historyId>` | — | — | — | — |
+| Entity | `PK` | `SK` | `GSI1PK` | `GSI1SK` |
+| :--- | :--- | :--- | :--- | :--- |
+| WeddingEvent | `EVENT#<eventId>` | `METADATA` | `OWNER#<ownerId>` (removed when `DELETING`) | `EVENT#<createdAt>#<eventId>` |
+| Family | `EVENT#<eventId>` | `FAMILY#<familyId>` | — | — |
+| Guest | `EVENT#<eventId>` | `GUEST#<guestId>` | — | — |
+| Relationship | `EVENT#<eventId>` | `REL#<guestIdA>#<guestIdB>` | — | — |
+| Table | `EVENT#<eventId>` | `TABLE#<tableId>` | — | — |
+| SeatingPlan | `EVENT#<eventId>` | `PLAN#<planId>` | — | — |
+| SeatAssignment | `PLAN#<planId>` | `ASSIGN#<guestId>` | — | — |
+| OptimizationJob | `EVENT#<eventId>` | `JOB#<jobId>` | — | — |
+| ImportJob | `EVENT#<eventId>` | `IMPORT#<importId>` | — | — |
+| HistoryEntry | `EVENT#<eventId>` | `HISTORY#<historyId>` | — | — |
 
-### 5.2 Key Access Patterns
-1. **List all events for a user**: Query `GSI1` where `GSI1PK = OWNER#<ownerId>` (sorted newest/oldest).
-2. **Load full event snapshot for optimization/dashboard**: Query base table `PK = EVENT#<eventId>` with `SK` prefixes (`METADATA`, `FAMILY#`, `GUEST#`, `REL#`, `TABLE#`). For 400 guests + 50 tables + 100 relationships (~600 items, ~200 KB total), a single paginated `Query` takes ~10–25 ms.
-3. **Load all assignments for a plan**: Query base table `PK = PLAN#<planId>` and `SK begins_with ASSIGN#`.
-4. **Load assignments for one table**: Query `GSI2` where `GSI2PK = PLAN#<planId>#TABLE#<tableId>`.
-5. **Poll optimization job**: Query `GSI1` where `GSI1PK = JOB#<jobId>` (`Limit = 1`).
-6. **Atomic manual swap / move**: `TransactWriteItems` updating 1–2 `SeatAssignment` items (`attribute_exists(PK)` + plan `version` check on `PLAN` item) + writing 1 `HistoryEntry` item.
-7. **Concurrent edit protection**: Every mutable entity uses `ConditionExpression: "attribute_not_exists(version) OR version = :expectedVersion"` and increments `version = version + 1`.
+**Changes from the Task 1 design** (`ADR-002` revised): the second GSI and the guest/plan/job GSI keys were removed. Every per-event access pattern is a base-table `GetItem`/`Query` within one partition (≤ ~2 000 small items), which supports **strongly consistent reads**; GSIs only support eventually consistent reads (verified, AWS docs). Guest filtering by RSVP/family and assignment-by-table grouping are done in memory after one query. Job SK changed from `JOB#<createdAt>#<jobId>` to `JOB#<jobId>` so polling is a strongly consistent `GetItem` (job ULIDs still sort chronologically).
+
+### 5.2 Access Patterns
+
+| # | Pattern | Operation | Consistency |
+| :--- | :--- | :--- | :--- |
+| 1 | List my events | `Query GSI1 GSI1PK = OWNER#<sub>` | Eventually consistent (acceptable: UI navigates to a newly created event by ID) |
+| 2 | Get event | `GetItem EVENT#id / METADATA` | Strong |
+| 3 | Load seating snapshot | `GetItem` event (read `dataVersion` **first**), then 4 parallel `Query` on `PK = EVENT#id` with `SK begins_with` `FAMILY#`, `GUEST#`, `REL#`, `TABLE#` (paginate on `LastEvaluatedKey`) | Strong |
+| 4 | List plans / jobs / imports / history | `Query` with `SK begins_with PLAN#` / `JOB#` / `IMPORT#` / `HISTORY#` (history: `ScanIndexForward=false`, `Limit`) | Strong (plans/jobs), eventual acceptable for history |
+| 5 | Poll job | `GetItem EVENT#id / JOB#jobId` | **Strong** |
+| 6 | Load plan assignments | `Query PK = PLAN#planId` | Strong |
+
+Per-prefix queries (pattern 3) keep snapshot loading independent of how many plans, jobs and history entries accumulate in the event partition.
+
+### 5.3 Optimistic Locking & Concurrency
+
+- **Create**: `ConditionExpression: attribute_not_exists(PK)`.
+- **Update**: `ConditionExpression: version = :expected`, `SET version = version + 1`. The Task 1 condition `attribute_not_exists(version) OR version = :expected` was removed because it allowed blind writes to items missing a version.
+- `ConditionalCheckFailedException` / `TransactionCanceledException` with a `ConditionalCheckFailed` reason → `ConflictError` → HTTP `409 VERSION_CONFLICT` (response includes the current version).
+- **Data version (`ADR-010`)**: every write that changes seating input (guest, family, table, relationship) runs in one `TransactWriteItems` together with `UPDATE EVENT METADATA SET dataVersion = dataVersion + 1` (condition `status = ACTIVE`). Plans record `inputDataVersion`; a plan is **stale** when `inputDataVersion < event.dataVersion`.
+- **Snapshot consistency**: the loader reads `dataVersion` *before* querying entities. Any concurrent write bumps `dataVersion` after or atomically with its entity write, so a snapshot can only be labelled with an equal-or-older version — never newer — and is therefore never wrongly considered fresh.
+- **Plan mutations** (`P1` manual adjustments) all condition on `plan.version`, serializing edits per plan; this is what protects `HC-07` seat uniqueness, since seats are not separate key items.
+
+### 5.4 Transaction Catalogue
+
+Verified limits: `TransactWriteItems` ≤ **100 actions**, ≤ **4 MB** aggregate, **no two actions on the same item**. All transactions below stay far under these limits.
+
+| Operation | Actions | Max actions |
+| :--- | :--- | :--- |
+| Create/update/delete guest, family, table or relationship | entity write + event `dataVersion` update (+ `HistoryEntry` for RSVP changes, `P1`) | 3 |
+| Batch RSVP (`FR-16`) | ≤ 50 guest updates (each `version`-conditioned) + event `dataVersion` update + history put | 52 |
+| Activate plan | event update (`activePlanId`, condition `dataVersion = :validatedVersion AND activePlanId = :previous`) + new plan `DRAFT|ARCHIVED → ACTIVE` + previous plan `ACTIVE → ARCHIVED` + history put | 4 |
+| Finalize job | job → terminal status + **either** `ConditionCheck` plan `status = DRAFT` (no activation) **or** the activation actions, whose plan update carries that same condition (a plan item is never targeted twice) + history | ≤ 5 |
+| Manual move/swap (`P1`) | plan `version` update + 1–2 assignment updates + `ConditionCheck` event `dataVersion` + history put | 5 |
+| Create job | job put + (none other) — single `PutItem` | 1 |
+
+`transactions.js` asserts the action count (`<= 100`) and the no-duplicate-item rule before calling DynamoDB.
+
+### 5.5 Staged Plan Persistence & Activation (`ADR-008`)
+
+A plan has ~400 assignment items, which cannot be written in one transaction. Plans are therefore written in stages, and only a verified, complete plan can be activated:
+
+1. **Stage header** (`OptimizeAndStagePlan`): `PutItem` plan `status = STAGING`, `expectedAssignmentCount = N`, `inputDataVersion`, `jobId`. Condition: `attribute_not_exists(PK) OR status = STAGING` (idempotent on retry).
+2. **Write assignments**: `BatchWriteItem` into `PK = PLAN#planId` in chunks of 25 with the batch-writer retry policy (§5.6). Items are deterministic (`ASSIGN#guestId`), so retries overwrite rather than duplicate.
+3. **Verify** (`VerifyStagedPlan`): strongly consistent `Query PLAN#planId`; require exactly `N` items; reload the current snapshot; run `validatePlan`. On success: `UpdateItem status STAGING → DRAFT` (condition `status = STAGING`), set `validationSummary.validatedAtDataVersion`. On failure: `status → ABANDONED`.
+4. **Activate** (job finalization with `activateOnSuccess`, or `POST /plans/{planId}/activate`): allowed only from `DRAFT` or `ARCHIVED`. The service reloads the current snapshot and plan, runs `validatePlan`, then executes the 4-action activation transaction (§5.4), conditioned on the `dataVersion` it validated against and on the expected previous `activePlanId`.
+
+`STAGING` and `ABANDONED` plans are never returned with assignments, never activatable (`409 PLAN_NOT_ACTIVATABLE`) and never shown as current. Abandoned plans remain until event deletion; automated garbage collection is `P2`.
+
+### 5.6 Batch Writer Policy (`batchWriter.js`)
+
+Verified `BatchWriteItem` facts: ≤ **25** put/delete requests and ≤ **16 MB** per call; individual puts/deletes are atomic but **the batch as a whole is not**; failed requests are returned in `UnprocessedItems`; conditions are **not** supported; the same item cannot be put and deleted in one call; AWS recommends exponential backoff.
+
+- Chunk into ≤ 25 requests; reject duplicate keys within a chunk.
+- Resend only `UnprocessedItems`, with exponential backoff and full jitter: base 50 ms, factor 2, cap 2 s, max 8 attempts per chunk.
+- Throttling errors raised by the SDK are retried by the SDK's standard retry strategy; the writer's own retries cover `UnprocessedItems`.
+- After the final attempt, return `{ written, failedKeys }` — never throw away the failure list. Callers decide: plan staging throws (Step Functions retries the idempotent task); import records failures.
+- Because there are no conditions, batch writes are used only where overwriting is safe: deterministic plan-assignment items, create-only import items pre-filtered against existing keys, and deletes during cleanup.
+
+### 5.7 Bulk Import (BatchWriteItem)
+
+`POST /api/v1/events/{eventId}/import` (body ≤ 1 MB; ≤ 500 guests, ≤ 200 families, ≤ 200 tables, ≤ 2 000 relationships per request; relationships reference guests by `externalId`):
+
+1. **Validate** the whole document (`IV-01`..`IV-06`, referential integrity within the document and against existing data). Any validation error → `422` with row-level errors; nothing is written.
+2. **Idempotency**: the client supplies `importId` (ULID). `PutItem IMPORT#importId` with `attribute_not_exists(PK)`; if it exists and is `COMPLETED`, return the stored summary (`200`). If `IN_PROGRESS`/`PARTIAL_FAILURE`, continue (resume).
+3. **Duplicate prevention**: compute deterministic IDs from `externalId`; query existing keys for the event (snapshot query); entities that already exist are **skipped** (`skippedExisting`), never overwritten. Import is **create-only** (upsert is out of scope).
+4. **Write** in dependency order (families → tables → guests → relationships) via the batch writer.
+5. **Finish**: one transaction updates `IMPORT#importId` (`COMPLETED` or `PARTIAL_FAILURE` with capped `failures`) and bumps event `dataVersion` (+ history `DATA_IMPORTED`, `P1`).
+6. **Response**: `200` with counts when fully successful, `207` with failures otherwise. **Recovery**: re-submitting the same `importId` (or the same rows under a new one) writes only the missing entities, because existing deterministic IDs are skipped.
+
+Partially imported data is visible only as ordinary entities; because `dataVersion` changes at the end, any plan computed during an import is stale and is re-validated before activation (§5.3, §5.5).
+
+### 5.8 Event Deletion (`P1`)
+
+1. `DELETE /events/{eventId}` → transaction: set `status = DELETING`, remove `GSI1PK/GSI1SK` (the event disappears from listings immediately). Returns `202`.
+2. The API invokes `CleanupEventFunction` **asynchronously** (Lambda async invocation retries failures automatically). It queries each plan partition and the event partition and deletes items via the batch writer, deleting `METADATA` last.
+3. Cleanup is idempotent and resumable; a repeated `DELETE` on a `DELETING` event re-triggers it. All other routes return `404` for `DELETING` events; jobs and imports for them are rejected.
 
 ---
 
 ## 6. REST API Contracts (`/api/v1`)
 
-All endpoints require `Authorization: Bearer <Cognito_JWT>` and enforce `event.ownerId === callerSub`.
+All routes except `GET /api/v1/health` require `Authorization: Bearer <Cognito JWT>`; every event-scoped route verifies `event.ownerId === callerSub` (`403` otherwise) and `event.status = ACTIVE` (`404` otherwise).
 
-### 6.1 Standard Error Envelope
+### 6.1 Error Envelope
 ```json
 {
   "error": {
     "code": "HARD_CONSTRAINT_VIOLATION",
     "message": "Manual move violates 1 hard constraint.",
     "details": [
-      {
-        "constraintId": "HC-02",
-        "message": "Guest gst_12 conflicts with gst_89 already seated at Table 04.",
-        "tableId": "tbl_04",
-        "guestIds": ["gst_12", "gst_89"]
-      }
+      { "constraintId": "HC-02", "message": "gst_12 conflicts with gst_89 at Table 04.", "tableId": "tbl_04", "guestIds": ["gst_12", "gst_89"] }
     ],
     "requestId": "req_9f8a7b6c"
   }
 }
 ```
-HTTP Status Codes: `200`, `201`, `202` (async job accepted), `204`, `400` (malformed input), `401`/`403` (auth/ownership), `404`, `409` (optimistic lock version mismatch or duplicate), `422` (domain/constraint violation), `500`.
+Status codes: `200`, `201`, `202` (accepted async work), `204`, `207` (partial import), `400` (malformed request), `401`/`403`, `404`, `409` (`VERSION_CONFLICT`, `DUPLICATE`, `PLAN_NOT_ACTIVATABLE`, `SEAT_LOCKED`, `TABLE_IN_ACTIVE_PLAN`), `422` (`INPUT_INVALID`, `HARD_CONSTRAINT_VIOLATION`), `500`.
 
-### 6.2 Endpoints Summary
+### 6.2 Endpoints
 
-| Group | Method & Path | Purpose | Request / Response Highlights |
+| Group | Method & path | Purpose | Priority |
 | :--- | :--- | :--- | :--- |
-| **Events** | `GET /api/v1/events` | List user's events | Returns `{ items: WeddingEvent[] }` |
-| | `POST /api/v1/events` | Create event | Body: `{ name, eventDate, venueName, defaultTableCapacity }` -> `201` |
-| | `GET /api/v1/events/{eventId}` | Get event + summary counts | Returns event, guest/table summary, activePlanId |
-| | `PATCH /api/v1/events/{eventId}` | Update event (`version` required) | Returns updated `WeddingEvent` |
-| | `DELETE /api/v1/events/{eventId}` | Delete event & scoped data | `204` |
-| **Families** | `GET /api/v1/events/{eventId}/families` | List families | Returns `{ items: Family[] }` |
-| | `POST /api/v1/events/{eventId}/families` | Create family | Body: `{ name, side, colorTag }` -> `201` |
-| | `PATCH /api/v1/events/{eventId}/families/{familyId}` | Update family | `200` |
-| | `DELETE /api/v1/events/{eventId}/families/{familyId}` | Delete family (unlinks guests) | `204` |
-| **Guests** | `GET /api/v1/events/{eventId}/guests` | List/filter guests (`?rsvpStatus=&familyId=`) | Returns `{ items: Guest[] }` |
-| | `POST /api/v1/events/{eventId}/guests` | Create guest | Validates enums & fields -> `201` |
-| | `POST /api/v1/events/{eventId}/guests/bulk` | Bulk import up to 500 guests (CSV/JSON parsed) | Input validation + chunked `BatchWriteItem` (max 25 items/request, non-atomic) with exponential backoff retries for `UnprocessedItems`, idempotent guest IDs, and partial-failure summary -> `201` (or `207` on partial failure) |
-| | `PATCH /api/v1/events/{eventId}/guests/{guestId}` | Update guest details or RSVP (`version` required) | Updates guest; logs `RSVP_UPDATED` history if RSVP changed |
-| | `DELETE /api/v1/events/{eventId}/guests/{guestId}` | Delete guest & cascade relationships | `204` |
-| **Relationships** | `GET /api/v1/events/{eventId}/relationships` | List conflicts & friend links | Returns `{ items: Relationship[] }` |
-| | `POST /api/v1/events/{eventId}/relationships` | Create `CONFLICT` or `FRIEND` link | Normalizes `guestIdA < guestIdB`; rejects self-link -> `201` |
-| | `DELETE /api/v1/events/{eventId}/relationships/{relationshipId}` | Remove relationship | `204` |
-| **Tables** | `GET /api/v1/events/{eventId}/tables` | List tables | Returns `{ items: Table[] }` |
-| | `POST /api/v1/events/{eventId}/tables` | Create table (`wheelchairSlots <= capacity`) | `201` |
-| | `PATCH /api/v1/events/{eventId}/tables/{tableId}` | Update capacity/zone/wheelchairSlots/coords | `200` |
-| | `DELETE /api/v1/events/{eventId}/tables/{tableId}` | Delete table | Rejects `409` if referenced by active locked seats unless confirmed |
-| **Optimization** | `POST /api/v1/events/{eventId}/feasibility` | Synchronous dry-run feasibility pre-check | Returns `FeasibilityReport` (`200`) |
-| | `POST /api/v1/events/{eventId}/optimize` | Start async `FULL` optimization job | Body: `{ seed?, weights?, timeBudgetMs?, activateOnSuccess? }` -> `202 { job }` |
-| | `POST /api/v1/events/{eventId}/reoptimize` | Start async RSVP re-optimization job | Body: `{ mode: 'INCREMENTAL'|'FULL', baselinePlanId?, preserveLocked?: true, seed?, weights? }` -> `202 { job }` |
-| | `GET /api/v1/events/{eventId}/jobs/{jobId}` | Poll job progress & result | Returns `OptimizationJob` (includes `resultPlanId` or `feasibilityReport`) |
-| **Seating Plans** | `GET /api/v1/events/{eventId}/plans` | List all generated/saved plans | Returns `{ items: SeatingPlan[] }` |
-| | `GET /api/v1/events/{eventId}/plans/{planId}` | Get plan metadata + all `SeatAssignment`s + validation summary | Full dashboard payload |
-| | `POST /api/v1/events/{eventId}/plans/{planId}/activate` | Set plan as event's `activePlanId` | Validates plan first; updates event + plan statuses |
-| | `POST /api/v1/events/{eventId}/plans/{planId}/validate` | Validate current plan against latest guests/tables/rules | Returns `ValidationResult` (detects drift after RSVP edits) |
-| | `POST /api/v1/events/{eventId}/plans/{planId}/adjustments` | Perform manual move, swap, or lock toggle | Body: `{ type: 'MOVE'|'SWAP'|'TOGGLE_LOCK', ... , planVersion }` -> `200` or `422` |
-| **History** | `GET /api/v1/events/{eventId}/history` | Paginated audit log (`?limit=50&cursor=`) | Returns `{ items: HistoryEntry[], nextCursor }` |
+| Health | `GET /health` | Liveness (no auth) | P0 |
+| Events | `GET /events` | List my events | P0 |
+| | `POST /events` | Create event | P0 |
+| | `GET /events/{eventId}` | Event + counts + `activePlanId` + `dataVersion` | P0 |
+| | `PATCH /events/{eventId}` | Update metadata (`version` required) | P0 |
+| | `DELETE /events/{eventId}` | Mark `DELETING`, async cleanup → `202` | P1 |
+| Families | `GET/POST /events/{eventId}/families`, `PATCH/DELETE /families/{familyId}` | CRUD (delete unlinks guests) | P0 |
+| Guests | `GET /events/{eventId}/guests` | List (filtering done client- or service-side in memory) | P0 |
+| | `POST /events/{eventId}/guests` | Create | P0 |
+| | `PATCH /events/{eventId}/guests/{guestId}` | Update incl. RSVP (`version` required) | P0 |
+| | `POST /events/{eventId}/guests/rsvp` | **Atomic batch RSVP** `{ updates: [{ guestId, rsvpStatus, version }] }`, ≤ 50 | P0 |
+| | `DELETE /events/{eventId}/guests/{guestId}` | Delete guest + its relationships in one transaction (guest + event `dataVersion` + ≤ 97 relationships ≤ 100 actions; a guest with more relationships is rejected `422` until some are removed) | P0 |
+| Relationships | `GET/POST /events/{eventId}/relationships`, `DELETE /relationships/{relationshipId}` | `POST` normalizes pair order; `409 DUPLICATE` if the pair already has a relationship | P0 |
+| Tables | `GET/POST /events/{eventId}/tables`, `PATCH/DELETE /tables/{tableId}` | `DELETE` → `409 TABLE_IN_ACTIVE_PLAN` unless `?force=true` | P0 |
+| Import | `POST /events/{eventId}/import` | JSON import (§5.7) → `200`/`207` | P0 |
+| | `GET /events/{eventId}/imports/{importId}` | Import status | P0 |
+| Optimization | `POST /events/{eventId}/feasibility` | Synchronous `checkFeasibility` report | P0 |
+| | `POST /events/{eventId}/optimize` | Start `FULL` job: `{ seed?, weights?, budget?, preserveLocked?, activateOnSuccess? }` → `202 { job }` | P0 |
+| | `POST /events/{eventId}/reoptimize` | Start job: `{ mode: 'INCREMENTAL'|'FULL', baselinePlanId?, ... }` (baseline defaults to `activePlanId`) → `202` | P0 |
+| | `GET /events/{eventId}/jobs/{jobId}` | Poll (strongly consistent) | P0 |
+| Plans | `GET /events/{eventId}/plans` | List plans (metadata, incl. `isStale`) | P0 |
+| | `GET /events/{eventId}/plans/{planId}` | Plan + assignments (only `DRAFT`/`ACTIVE`/`ARCHIVED`) | P0 |
+| | `POST /events/{eventId}/plans/{planId}/activate` | Re-validate + activate (§5.5) | P0 |
+| | `POST /events/{eventId}/plans/{planId}/validate` | Validate against current data (drift detection) | P0 |
+| | `POST /events/{eventId}/plans/{planId}/adjustments` | `{ type: 'MOVE'|'SWAP'|'TOGGLE_LOCK', ..., planVersion }` | P1 |
+| History | `GET /events/{eventId}/history?limit=&cursor=` | Paginated audit log | P1 |
+
+Server-side bounds: `budget` values are clamped to server maxima; clients cannot set the safety timeout. All routes are designed for p95 latency `< 3 s`; nothing runs the optimizer synchronously.
 
 ---
 
-## 7. Constraint Validation Strategy (`packages/validator`)
+## 7. Constraint Validation (`packages/validator`)
 
-`packages/validator` is a pure-JS module exposing three deterministic entry points:
+### 7.1 `checkFeasibility` — Sound Necessary Conditions
 
-### 7.1 `checkFeasibility({ guests, tables, relationships })` — $O(G + T + C)$ Pre-Check
-Evaluates necessary conditions before launching optimization:
-1. Partition guests into `confirmed`, `pending`, `declined`.
-2. Verify total seats: `confirmed.length <= sum(t.capacity)`.
-3. Verify wheelchair capacity: `count(g.requiresWheelchair) <= sum(t.wheelchairSlots)`.
-4. Verify warm-zone capacity: `count(g.requiresWarmSeating) <= sum(t.capacity where t.zone === 'WARM')`.
-5. Verify **compound intersection** capacity:
-   `count(g.requiresWheelchair && g.requiresWarmSeating) <= sum(t.wheelchairSlots where t.zone === 'WARM')`.
-6. Verify wheelchair-to-warm isolation: ensure remaining warm capacity after seating wheelchair+warm guests is sufficient for non-wheelchair warm guests.
-7. Conflict sanity check: check if any single guest has conflicts with too many guests or if a detected greedy conflict clique among `WARM` guests exceeds the number of `WARM` tables (or overall conflict clique exceeds `tables.length`).
-8. Returns `{ feasible: boolean, blockers: FeasibilityIssue[], warnings: FeasibilityIssue[], stats: {...} }`.
+Runs on the canonical snapshot after `IV-*` validation. Locked assignments (re-optimization) are pre-placed first and their seats removed from the capacities below; a locked non-wheelchair guest in a wheelchair seat reduces that table's available wheelchair seats. Notation over **confirmed, not-yet-placed** guests: `W` = wheelchair, `H` = warm-required, `WH` = both, `W\WH` = wheelchair only. `cap(X)`, `wc(X)` = available seats / wheelchair seats over table set `X`; `Warm`, `NonWarm` = table sets by zone.
 
-### 7.2 `validatePlan({ guests, tables, relationships, assignments })` — Full Verification
-Runs all seven hard constraints in linear time $O(G + T + C + A)$ using hash maps:
-- `HC-01` (`CAPACITY_EXCEEDED`): Checks `tableGuestCount <= table.capacity` and `0 <= table.wheelchairSlots <= table.capacity`.
-- `HC-02` (`CONFLICT_SAME_TABLE`): Iterates `CONFLICT` edges and checks `guestTableMap.get(a) !== guestTableMap.get(b)`.
-- `HC-03` (`WHEELCHAIR_VIOLATION`): Verifies every `requiresWheelchair` guest has `slotType === 'WHEELCHAIR'` and `1 <= seatNumber <= table.wheelchairSlots`, and per-table wheelchair guest count `<= table.wheelchairSlots`.
-- `HC-04` (`WARM_SEATING_VIOLATION`): Verifies every `requiresWarmSeating` guest is assigned to a table with `zone === 'WARM'`.
-- `HC-05` (`UNSEATED_CONFIRMED_GUEST` / `DUPLICATE_GUEST_ASSIGNMENT`): Verifies every `CONFIRMED` guest appears exactly once.
-- `HC-06` (`NON_CONFIRMED_GUEST_SEATED`): Verifies zero `PENDING` or `DECLINED` guests appear in `assignments`.
-- `HC-07` (`DUPLICATE_SEAT_SLOT` / `INVALID_SEAT_NUMBER`): Verifies unique `(tableId, seatNumber)` within `1..table.capacity`.
+| Check | Condition (violation ⇒ **proven** `INFEASIBLE`) |
+| :--- | :--- |
+| `F1` Total seats | `confirmed ≤ cap(all)` |
+| `F2` Wheelchair seats | `|W| ≤ wc(all)` |
+| `F3` Warm seats | `|H| ≤ cap(Warm)` |
+| `F4` Warm wheelchair seats | `|WH| ≤ wc(Warm)` |
+| `F5` Warm seats incl. wheelchair overflow | `|H| + max(0, |W\WH| − wc(NonWarm)) ≤ cap(Warm)` — wheelchair-only guests who cannot fit in non-warm wheelchair seats must use warm wheelchair seats, consuming warm capacity. This replaces the vague Task 1 "wheelchair-to-warm isolation" rule. |
+| `F6` Conflict clique | A clique of mutually conflicting confirmed guests found by a deterministic greedy search has size `> number of tables`. |
+| `F7` Warm conflict clique | A clique within `H` has size `> |Warm tables|`. |
+| `F8` Wheelchair conflict clique | A clique within `W` has size `> number of tables with wc ≥ 1`. |
 
-Returns `{ isValid: boolean, violations: HardViolation[], scoreBreakdown: ScoreBreakdown }`.
+`F1`–`F5` are intended to be **exact** for the capacity/zone/wheelchair counting sub-problem when there are no conflicts or locks (within a zone class, any count-feasible distribution can be realised table by table). This claim must be confirmed by property tests against a brute-force solver on small instances (§13) before being relied on in documentation for users. `F6`–`F8` are sound (a found clique is a real proof) but incomplete (not finding one proves nothing).
 
-### 7.3 `validateManualAdjustment({ planState, adjustment })` — Delta Check
-Used by both the React UI (instant drag-and-drop highlight) and `planService` (authoritative gate) to check `MOVE` and `SWAP` operations in $O(\text{tableSize} + \text{guestDegree})$ time before running full verification.
+**Warnings** (non-blocking): `PENDING_DEMAND_EXCEEDS_SPARE` (pending guests vs spare seats, spare warm seats and spare wheelchair seats), `HIGH_CONFLICT_DEGREE`, `WARM_PREFERENCE_DEMAND_EXCEEDS_SUPPLY`, `NO_CONFIRMED_GUESTS`.
 
----
+Returns `{ feasible, blockers: [{ check, required, available, deficit, guestIds? }], warnings, stats }`.
 
-## 8. Seating Optimization Algorithm (`packages/optimizer`)
+### 7.2 `validatePlan({ snapshot, assignments })`
 
-### 8.1 Design Goals & Guarantees
-- **Hard-feasible guarantee**: Never outputs a plan with any `HC-01`..`HC-07` violation.
-- **No global optimality guarantee**: Uses a constructive heuristic, bounded repair, and multi-start Simulated Annealing; outputs are **valid but potentially suboptimal** solutions rather than proven global optima.
-- **Outcome classification**: The solver and validator explicitly distinguish:
-  1. **Invalid input** (`400`/`422`): Malformed entities, invalid enums, or `wheelchairSlots > capacity`.
-  2. **Proven infeasibility** (`INFEASIBLE`): Deterministic pre-check or clique/capacity analysis proves no valid assignment exists.
-  3. **Search-budget exhaustion** (`FAILED` / `INFEASIBLE` with diagnostic): Constructive + bounded repair could not find a feasible placement within budget, or Simulated Annealing reached its time/iteration limit.
-  4. **Valid, potentially suboptimal solution** (`SUCCEEDED`): Satisfies all `HC-01`..`HC-07` hard constraints with a high `SP-01`..`SP-05` score.
-- **Scale**: Solves 400 confirmed guests across ~45–50 tables in **under 5 seconds** in Node.js 24.
-- **Deterministic**: Seeded **Mulberry32 PRNG** ensures reproducible results for any `seed`.
-- **Zero external dependencies**: Pure JavaScript operating on plain objects/arrays.
+Runs every registered hard constraint (`HC-01`..`HC-07`) in `O(G + T + C + A)` with hash maps, returning `{ isValid, violations[], scoreBreakdown }`. It is the single source of truth used by the optimizer postcondition, `VerifyStagedPlan`, plan activation, `/validate` and manual adjustments.
 
-### 8.2 Four-Phase Optimization Pipeline
+### 7.3 `validateAdjustment({ snapshot, assignments, adjustment })` (`P1`)
 
-#### Phase 1: Constructive Feasible Initialization
-1. Filter to `CONFIRMED` guests only (`HC-06` satisfied by construction).
-2. Group/order guests by **constraint tightness (Most Constrained First)**:
-   - Tier 1: `requiresWheelchair && requiresWarmSeating`
-   - Tier 2: `requiresWheelchair`
-   - Tier 3: `requiresWarmSeating`
-   - Tier 4: High conflict-degree guests (descending conflict count)
-   - Tier 5: Multi-person families (sorted by size descending, keeping family units together when feasible)
-   - Tier 6: Solo guests / remaining friends
-3. For each guest (or compatible family sub-block), score candidate tables that satisfy all hard constraints (`capacity`, `wheelchairSlots`, `zone === 'WARM'`, zero conflicts with already-placed guests) using a greedy soft-preference heuristic.
-4. **Bounded Backtracking Repair**: If a late-placed constrained guest has no hard-feasible table because earlier unconstrained guests consumed `WARM` or `WHEELCHAIR` capacity, run a targeted swap/eviction search (1-move eviction or 2-step chain) to relocate an unconstrained guest out of a `WARM`/`WHEELCHAIR` table into a `NEUTRAL`/`DRAFT_PRONE` table. If even bounded repair cannot place all guests, emit a structured `INFEASIBLE` diagnostic.
-
-#### Phase 2: Multi-Start Simulated Annealing (Strictly Over Feasible Space)
-Once a valid initial solution $S_0$ exists, optimize soft preferences (`SP-01`..`SP-05`) while rejecting any move that violates `HC-01`..`HC-04`:
-- **Fast Incremental Solver State (`state.js`)**: Maintains typed arrays / maps for `tableGuestIds`, `tableWheelchairCount`, `tableFamilyCounts`, `guestConflictNeighbors`, `guestFriendNeighbors`, enabling $O(1)$ hard-feasibility checks and $O(\text{deg})$ delta-score calculations per candidate move.
-- **Four Move Operators** (sampled probabilistically):
-  1. **Single-Guest Relocate (40%)**: Move guest $g$ from table $t_1$ to a compatible table $t_2$ with open capacity.
-  2. **1-to-1 Guest Swap (35%)**: Swap guest $g_1 \in t_1$ with $g_2 \in t_2$ (preserves occupancy, checks zone/wheelchair/conflict validity for both).
-  3. **Family Sub-Group Swap (15%)**: Move or swap an entire family sub-cluster together to escape single-guest local optima (crucial for keeping families united!).
-  4. **3-Way Rotation Move (10%)**: Rotate $g_1 \to t_2, g_2 \to t_3, g_3 \to t_1$ to resolve tight table capacities.
-- **Cooling Schedule & Multi-Start**:
-  - Default budget: `3500 ms` across `3` deterministic restarts (with early exit if plateaued), keeping the best feasible state $S^*$ found across all iterations.
-  - Acceptance probability: $\Delta E > 0$ always accepted; $\Delta E \le 0$ accepted with $\exp(\Delta E / T)$ where $T$ cools geometrically from $T_0$ to $T_{\min}$.
-
-#### Phase 3: Within-Table Seat Slot Assignment (`seatSlotAssigner.js`)
-Assigns exact `seatNumber` (`1..table.capacity`) and `slotType` (`WHEELCHAIR` vs `STANDARD`) per table:
-1. Place all `requiresWheelchair` guests at the table into `1..table.wheelchairSlots` (`slotType = 'WHEELCHAIR'`).
-2. Order remaining guests at the table by family cluster and friend adjacency so family members sit consecutively around the table ring.
-3. Assign remaining guests first to `STANDARD` slots `(wheelchairSlots + 1)..capacity`, and only to leftover `WHEELCHAIR` slots if needed (`slotType = 'WHEELCHAIR'` slot physically used by a non-wheelchair guest's standard chair).
-
-#### Phase 4: Assignment Explanation & Score Breakdown (`explainer.js`)
-Generates structured, human-readable explanations for every `SeatAssignment`:
-- Hard-constraint tags: `WARM_ZONE_REQUIRED`, `WHEELCHAIR_SLOT_ASSIGNED`.
-- Soft-preference tags: `FAMILY_COHESION` (*"Seated with 4 of 4 family members"*), `FRIEND_GROUP` (*"Seated with 2 friends"*), `PREFERRED_ZONE_MATCH`, `LOCKED_BY_PLANNER`, `PRESERVED_FROM_PREVIOUS_PLAN`.
-
-### 8.3 Soft Preference Objective Formula
-$$\text{Score}(S) = w_1 \cdot \text{SP01}_{\text{family}} + w_2 \cdot \text{SP02}_{\text{friend}} + w_3 \cdot \text{SP03}_{\text{zone}} + w_4 \cdot \text{SP04}_{\text{balance}} + w_5 \cdot \text{SP05}_{\text{stability}}$$
-Each component is normalized to $[0, 1]$ so the total weighted score maps cleanly to $[0, 100]$, allowing users to inspect clear category scores (e.g., *Family Cohesion: 94%, Friend Links: 88%, Zone Fit: 91%, Balance: 96%*).
+Applies a `MOVE`/`SWAP`/`TOGGLE_LOCK` to a copy and checks affected tables in `O(tableSize + guestDegree)` for instant UI feedback. The backend always follows with full `validatePlan` before persisting.
 
 ---
 
-## 9. RSVP Re-Optimization Strategy (`reoptimizer.js`)
+## 8. Seating Optimization (`packages/optimizer`)
 
-Last-minute RSVP updates must adapt the seating chart with **minimal disruption** to already-seated guests.
+### 8.1 Guarantees and Non-Guarantees
+- **Valid output**: any plan returned has passed `validatePlan` (all `HC-01`..`HC-07`) as a postcondition; otherwise the optimizer throws `InternalInvariantError` and nothing is persisted.
+- **No optimality claim**: results are heuristic — valid and potentially suboptimal.
+- **Outcome classification**: `INVALID_INPUT`, `INFEASIBLE` (proven), `NO_SOLUTION_FOUND` (budget exhausted without proof), `SUCCEEDED` (valid, heuristic) — see requirements §4.
+- **Pure**: no I/O, no `Date.now()`/`Math.random()` in decision logic; only the safety timeout reads a clock (injected `now()` function).
 
-### Mode A: `INCREMENTAL` (Default)
-1. **Load Baseline**: Start from the `baselinePlanId` (usually `event.activePlanId`) assignments and current `guests`, `tables`, `relationships`.
-2. **Prune Departures (`HC-06`)**: Remove assignments for guests whose `rsvpStatus` changed to `DECLINED` or `PENDING`. Their freed `(tableId, seatNumber)` slots become available.
-3. **Audit Existing Assignments (`HC-01`..`HC-04`)**: Identify any previously seated `CONFIRMED` guest whose current assignment is now invalid (e.g., guest edited to `requiresWarmSeating = true` while at a `DRAFT_PRONE` table, table capacity reduced, or a new `CONFLICT` was added between two co-tabled guests). If a locked assignment became invalid, mark it unlocked with a warning and move the guest into the **unplaced queue**.
-4. **Pin Locked Assignments**: All remaining valid assignments with `isLocked === true` are pinned and excluded from Simulated Annealing move operators.
-5. **Local Placement & Repair for Unplaced/New Confirmed Guests**:
-   - **Step 5a**: Try direct placement into freed/empty slots that satisfy all hard constraints and maximize family/friend affinity.
-   - **Step 5b**: If no direct slot satisfies hard constraints (e.g., a new wheelchair+warm guest arrives when `WARM` wheelchair slots are occupied by non-wheelchair guests), perform targeted 1-swap / 2-swap relocations of unlocked non-wheelchair guests to open the needed slot.
-   - **Step 5c**: Run a **short, stability-weighted Simulated Annealing pass** (`SP-05` weight = `30`, budget ~`1200 ms`) over unlocked guests so newly added guests can sit near their families while keeping unaffected guests at their original tables (`churnRate` typically `< 5–10%`).
-6. **Compute `PlanDiff`**: Compare `baselinePlan` vs new plan to produce `{ added, removed, moved, unchanged, unlockedDueToInvalidity, churnRate }`.
+### 8.2 Determinism and Budgets (`ADR-009`)
+- **Canonicalization**: input entities are sorted by ID before solving, so input order cannot affect results. Iteration over guests/tables uses these sorted arrays (never object-key or hash-iteration order that depends on insertion).
+- **PRNG**: Mulberry32 seeded from `seed`; each restart `r` uses `seed + r * 0x9E3779B9 (mod 2^32)`.
+- **Budget** (deterministic): `restarts` × `iterationsPerRestart`; early stop on **plateau** = `plateauIterations` consecutive iterations without best-score improvement (counted, not timed). Initial defaults per `OD-01`.
+- **Safety timeout** (non-deterministic backstop): `safetyTimeoutMs` (FULL `60000`, INCREMENTAL `20000`) checked every 1 024 iterations. If it fires, the best valid state so far is returned with `terminationReason = SAFETY_TIMEOUT` and `solverRun.deterministic = false`. Calibrated budgets should make this rare.
+- **Scope of determinism**: same canonical input, seed, budget options, `optimizerVersion` and Node.js major version. Floating-point `Math.exp` may differ across engines; acceptance tests run on one runtime.
 
-### Mode B: `FULL`
-Ignores prior table placements (except optionally respecting `isLocked` seats if `preserveLocked: true` is passed) and runs the full 4-phase solver from scratch, still computing `PlanDiff` against `baselinePlanId` for visibility.
+### 8.3 Phase 1 — Constructive Initialization (Most-Constrained-First)
+1. Pre-place valid locked assignments; compute per-table remaining seats and remaining wheelchair seats.
+2. Order unplaced confirmed guests: (1) wheelchair + warm, (2) wheelchair, (3) warm, (4) by descending conflict degree, (5) family blocks by descending size, (6) remaining guests; ties broken by ID.
+3. For each guest (or family sub-block that fits a table), choose among **hard-feasible** tables the one with the best greedy soft delta; tie-break by table ID.
+4. **Bounded repair** when a guest has no feasible table: try (a) evicting one unconstrained, unlocked guest from a table that would become feasible and relocating it elsewhere, then (b) a two-step chain. Budget: `maxRepairSteps` (default 2 000).
+5. If any guest remains unplaced: return `NO_SOLUTION_FOUND` with the unplaced guests and blocking constraints — **not** `INFEASIBLE` (only `checkFeasibility` proofs produce `INFEASIBLE`).
+
+### 8.4 Phase 2 — Simulated Annealing over the Feasible Space
+- **State** (`state.js`): per-table guest lists, counts, wheelchair counts, available wheelchair seats (after locks), family counts per table, and conflict/friend adjacency lists — enabling `O(1)` legality checks and `O(degree)` score deltas.
+- **Move operators (P0)**, sampled with the seeded PRNG:
+  1. **Relocate** (≈ 45%): move one unlocked guest to another table with a free seat.
+  2. **Swap** (≈ 40%): swap two unlocked guests at different tables.
+  3. **Family-block move** (≈ 15%): move/swap a family's sub-group at one table with an equal-size set of unlocked guests at another table.
+  4. **3-way rotation** — `P2` stretch operator (disabled by default; enabled via options when implemented).
+- **Invariant preservation**: every move is checked through the constraint registry's `checkMove` for `HC-01` (capacity), `HC-02` (conflicts), `HC-03` (wheelchair users ≤ available wheelchair seats at the table) and `HC-04` (warm zone) for **every** guest it touches, and it never moves a locked guest. `HC-05`/`HC-06` are preserved by construction (moves permute confirmed guests only; no guest is added or removed), and `HC-07` is guaranteed by Phase 3 (table-level counts within capacity and wheelchair limits always admit a valid seat numbering). The final `validatePlan` postcondition re-checks all seven.
+- **Acceptance**: maximize score; improving moves are always accepted; worsening moves are accepted with probability `exp(Δ/T)`; `T` cools geometrically from `T0` (calibrated deterministically from a seeded sample of move deltas) to `Tmin`. The best state across restarts is kept.
+
+### 8.5 Phase 3 — Seat Assignment (`seatAssigner.js`)
+Per table: keep locked guests on their seats; place wheelchair users on free seats `1..wheelchairSlots`; order remaining guests by family, then friend links, so family members are consecutive around the ring (best-effort adjacency, `FR-07`); fill `STANDARD` seats first, then any leftover wheelchair seats. `slotType` is derived from `seatNumber`.
+
+### 8.6 Phase 4 — Explanations & Diff (`explainer.js`, `planDiff.js`)
+Explanation tags (`P1` display): `WARM_ZONE_REQUIRED`, `WHEELCHAIR_SEAT_ASSIGNED`, `FAMILY_COHESION`, `FRIEND_GROUP`, `PREFERRED_ZONE_MATCH`, `LOCKED_BY_PLANNER`, `PRESERVED_FROM_PREVIOUS_PLAN`. `PlanDiff`: `added`, `removed`, `moved` (table changed), `reseated` (same table, new seat), `unchanged`, `unlockedDueToInvalidity`, and `churnRate = moved / |guests confirmed in both plans|`.
+
+### 8.7 Scoring
+Implements requirements §3 exactly: per-component scores in `[0,1]`, applicability, normalization by applicable weight sum. Each preference module provides an incremental `delta` used by Phase 2 and a full `score` used for verification; tests assert that accumulated deltas equal a full recomputation.
+
+### 8.8 Suitability for ~400 Guests / 45–50 Tables (analysis, unmeasured)
+- Each iteration costs `O(degree + family-block size)`; with ~400 guests and ~100 relationships this is tens of operations, so ~450 000 iterations are expected to complete within a few seconds on one vCPU. **This is an estimate; the M4 benchmark must measure it.**
+- Memory use is small (< 50 MB expected); the 1 769 MB Lambda setting is chosen for CPU, not memory (§11.1).
+- **Known failure/weak cases**: (1) dense conflict graphs where greedy clique search misses the proof → `NO_SOLUTION_FOUND`; (2) warm capacity exactly equal to warm demand with many conflicts among warm guests — repair may need more steps; (3) very large families plus tight tables — family-block moves help but may plateau; (4) `SAFETY_TIMEOUT` on slow hardware breaks determinism (reported, not hidden).
+
+---
+
+## 9. RSVP Re-Optimization (`reoptimizer.js`)
+
+### Mode A — `INCREMENTAL` (default)
+1. **Baseline**: `baselinePlanId` (default `event.activePlanId`; must be `ACTIVE`, `DRAFT` or `ARCHIVED`) and the current snapshot.
+2. **Prune**: remove assignments of guests now `PENDING`/`DECLINED` or deleted (`HC-06`).
+3. **Audit**: any remaining assignment that now violates `HC-01`..`HC-04` or `HC-07` (e.g., guest now needs warm seating, table shrunk, new conflict) is removed and its guest queued; if it was locked it is unlocked and recorded in `unlockedDueToInvalidity` with a warning.
+4. **Pin** remaining valid locked assignments (`preserveLocked`, default true).
+5. **Place** queued and newly confirmed guests: direct placement into free hard-feasible seats maximizing family/friend affinity → bounded repair (relocate unlocked guests to free a needed wheelchair/warm seat) → short annealing pass with `INCREMENTAL` weights (`SP-05` = 30) and `incrementalIterations` budget.
+6. **Classify**: proven `INFEASIBLE` (pre-check with locks), `NO_SOLUTION_FOUND`, or `SUCCEEDED` — identical to `FULL`.
+7. **Diff** against the baseline.
+
+### Mode B — `FULL`
+Runs the full pipeline from scratch (honouring valid locks when `preserveLocked = true`) and still computes `PlanDiff` against the baseline for visibility.
 
 ---
 
 ## 10. Key Data Flows
 
-### 10.1 Asynchronous Optimization & Re-Optimization Flow
+### 10.1 Optimization Job (Step Functions)
+
 ```mermaid
 sequenceDiagram
     actor Planner
-    participant Web as React App (apps/web)
-    participant API as API Gateway + OptTrigger Lambda
+    participant Web as React app
+    participant API as ApiFunction
     participant SFN as Step Functions
-    participant Opt as RunOptimization Lambda (packages/optimizer)
-    participant Ver as VerifyAndPersist Lambda (packages/validator + persistence)
+    participant L1 as LoadAndCheckFeasibility
+    participant L2 as OptimizeAndStagePlan
+    participant L3 as VerifyStagedPlan
+    participant L4 as FinalizeJob
     participant DDB as DynamoDB
 
-    Planner->>Web: Click "Optimize Seating" (or "Re-Optimize RSVPs")
-    Web->>API: POST /api/v1/events/{id}/optimize (or /reoptimize)
-    API->>DDB: Create OptimizationJob (status=QUEUED)
-    API->>SFN: StartExecution(jobId, eventId, mode, options)
-    API-->>Web: 202 Accepted { job }
-    loop Poll every 1.5s until terminal state
-        Web->>API: GET /api/v1/events/{id}/jobs/{jobId}
-        API->>DDB: Get job record
-        API-->>Web: 200 { status: RUNNING | SUCCEEDED | INFEASIBLE }
+    Planner->>Web: Optimize / Re-optimize
+    Web->>API: POST /optimize or /reoptimize
+    API->>DDB: PutItem job (QUEUED, options)
+    API->>SFN: StartExecution(name=jobId, input={jobId,eventId})
+    API-->>Web: 202 {job}
+    loop every 1.5 s until terminal
+        Web->>API: GET /jobs/{jobId}
+        API->>DDB: GetItem (strongly consistent)
     end
-    SFN->>DDB: LoadAndValidateInput -> checkFeasibility()
-    alt Infeasible
-        SFN->>DDB: Update Job (status=INFEASIBLE, feasibilityReport)
-    else Feasible
-        SFN->>Opt: RunOptimization -> optimizeSeating() / reoptimizeSeating()
-        Opt-->>SFN: Candidate assignments + scoreBreakdown + diff
-        SFN->>Ver: VerifyAndPersist -> validatePlan() (defense in depth)
-        Ver->>DDB: Write SeatingPlan + BatchWrite SeatAssignments + HistoryEntry + Update Job (SUCCEEDED)
+    SFN->>L1: {jobId,eventId}
+    L1->>DDB: job→VALIDATING; read dataVersion; load snapshot; IV + F1–F8; store report on job
+    L1-->>SFN: {check, inputDataVersion}
+    alt check = FEASIBLE
+        SFN->>L2: {jobId,eventId,inputDataVersion}
+        L2->>DDB: job→RUNNING; reload snapshot (+baseline); solve; postcondition validatePlan
+        L2->>DDB: Put plan STAGING; BatchWrite assignments (25/chunk)
+        L2-->>SFN: {solve:'STAGED', planId, assignmentCount}
+        SFN->>L3: {jobId,eventId,planId}
+        L3->>DDB: job→VERIFYING; consistent Query count; reload snapshot; validatePlan; plan→DRAFT (or ABANDONED)
+        L3-->>SFN: {verify:'VERIFIED'|'INPUT_CHANGED'|'INVALID'}
     end
-    Web->>API: GET /api/v1/events/{id}/plans/{resultPlanId}
-    API-->>Web: 200 { plan, assignments }
+    SFN->>L4: {jobId, eventId, outcome fields}
+    L4->>DDB: Transaction: job terminal status (+ optional activation + history)
 ```
 
-### 10.2 Manual Drag-and-Drop Adjustment Flow
-```mermaid
-sequenceDiagram
-    actor Planner
-    participant Web as React App + packages/validator
-    participant API as Plans Lambda (packages/backend)
-    participant DDB as DynamoDB
+### 10.2 Batch RSVP + Incremental Re-Optimization
+1. `POST /guests/rsvp` with a family's 4 guests → one transaction (4 guest updates + `dataVersion` bump + history) → active plan becomes stale.
+2. Dashboard shows "Plan out of date — 4 newly confirmed guests unseated" (from `/validate`).
+3. `POST /reoptimize { mode: 'INCREMENTAL' }` → job → `DRAFT` plan with `diffSummary`.
+4. Planner reviews the diff summary and activates (`POST /plans/{planId}/activate`).
 
-    Planner->>Web: Drag Guest A to Table 12 (or Swap A & B)
-    Web->>Web: validateManualAdjustment() locally -> instant green/red feedback
-    alt Client Preview Valid
-        Planner->>Web: Confirm Drop
-        Web->>API: POST /plans/{planId}/adjustments { type, guestId, targetTableId, seatNumber, planVersion }
-        API->>DDB: Load Plan, Assignments, Guests, Tables, Relationships
-        API->>API: Run validatePlan() on resulting state
-        alt Any Hard Violation
-            API-->>Web: 422 { code: "HARD_CONSTRAINT_VIOLATION", details }
-        else Valid
-            API->>DDB: TransactWriteItems (Update assignments + Increment plan.version + Put HistoryEntry)
-            API-->>Web: 200 { updatedAssignments, scoreBreakdown, newVersion }
-        end
-    end
-```
+### 10.3 Manual Adjustment (`P1`)
+Client preview via `validateAdjustment` → `POST /adjustments { ..., planVersion }` → service loads snapshot + assignments (strong), applies, runs `validatePlan` → `422` on violation, otherwise the 5-action transaction (§5.4) → `200 { updatedAssignments, scoreBreakdown, planVersion }`; `409` on version mismatch.
 
 ---
 
 ## 11. AWS Infrastructure Architecture (`infra/`)
 
-1. **Amazon API Gateway (HTTP API v2)**:
-   - Low-latency, lower-cost HTTP API with native Cognito JWT Authorizer (`$default` CORS configured for Amplify domain + `localhost` dev).
-2. **AWS Lambda (Node.js 24.x, ARM64 Graviton2)**:
-   - `ApiRouterFunction` (512 MB, 15s timeout): Handles REST CRUD, manual adjustments, and job trigger/polling.
-   - `LoadAndValidateFunction` (512 MB, 30s timeout): Loads event snapshot and runs `checkFeasibility()`.
-   - `RunOptimizationFunction` (1024 MB, 60s timeout): Runs `packages/optimizer` (allocated 1024 MB for higher vCPU share so 400-guest SA finishes rapidly).
-   - `VerifyAndPersistFunction` (512 MB, 30s timeout): Re-validates via `packages/validator` and persists plan/assignments/history.
-   - `MarkJobStatusFunction` (256 MB, 15s timeout): Handles `INFEASIBLE` and `FAILED` job transitions.
-3. **AWS Step Functions (`OptimizationStateMachine`, Standard Workflow)**:
-   - Defined in `infra/statemachine/optimization-workflow.asl.json`.
-   - Provides visual execution audit, automatic retries on transient DynamoDB throttling, and clean `Catch` error handling.
-4. **Amazon Cognito User Pool**:
-   - Email/password sign-up & sign-in, issuing JWT ID/Access tokens containing `sub` for tenant isolation.
-5. **AWS Amplify Hosting**:
-   - Builds `apps/web` (`npm run build --workspace=apps/web`) and serves static SPA assets via CloudFront CDN.
-6. **Observability**:
-   - Structured JSON logging from all Lambdas (`requestId`, `eventId`, `jobId`, `durationMs`) to Amazon CloudWatch Logs (30-day retention).
+### 11.1 Compute and Services
+
+| Resource | Configuration | Notes |
+| :--- | :--- | :--- |
+| **Lambda runtime** | `nodejs24.x`, `arm64`, ESM, bundled with esbuild (SAM `BuildMethod: esbuild`) | `nodejs24.x` verified as supported (deprecation listed as 2028-04-30). `nodejs26.x` is also available; staying on 24.x per project decision — revisit after the hackathon. |
+| `ApiFunction` | 512 MB, timeout **20 s** | Single HTTP router. Kept well under the 30 s HTTP API integration limit. |
+| `LoadAndCheckFeasibilityFunction` | 512 MB, 30 s | |
+| `OptimizeAndStagePlanFunction` | **1 769 MB** (= 1 vCPU), timeout **120 s** | Solver is single-threaded, so more than 1 vCPU gives no benefit; 1 769 MB is the documented one-vCPU point. Covers 60 s safety timeout + staging writes. Adjust after benchmarking. |
+| `VerifyStagedPlanFunction` | 1 024 MB, 60 s | |
+| `FinalizeJobFunction`, `MarkJobFailedFunction` | 256 MB, 15 s | |
+| `CleanupEventFunction` (`P1`) | 512 MB, 300 s, async invoke | |
+| **API Gateway** | HTTP API, Cognito JWT authorizer, CORS for the Amplify domain + `http://localhost:5173` | |
+| **Step Functions** | `OptimizationWorkflow`, **Standard** type | Execution name = `jobId` (duplicate starts fail with `ExecutionAlreadyExists` instead of running twice). |
+| **DynamoDB** | §5 | |
+| **Cognito** | User Pool + public app client (no secret), email sign-in | |
+| **Amplify Hosting** | Builds `apps/web` with `amplify.yml`; env vars `VITE_API_URL`, `VITE_USER_POOL_ID`, `VITE_USER_POOL_CLIENT_ID` from SAM outputs | Needs a hosted Git remote (`OD-06`). |
+| **CloudWatch Logs** | 30-day retention, structured JSON | |
+
+### 11.2 Verified AWS Service Limits & Design Margins
+
+Verified against official AWS documentation on 2026-12-17/18 (see the Task 2 entry in [DEVELOPMENT_LOG.md](./DEVELOPMENT_LOG.md)).
+
+| Limit (official) | Value | Our design |
+| :--- | :--- | :--- |
+| Lambda max timeout | 1 800 s (standard functions) | ≤ 120 s |
+| Lambda memory | 128–10 240 MB; 1 769 MB ≈ 1 vCPU | 256–1 769 MB |
+| Lambda sync payload | 6 MB request / 6 MB response | API responses < 1 MB (400-guest plan ≈ 0.2–0.4 MB est.) |
+| Lambda package | 50 MB zipped (direct upload), 250 MB unzipped | esbuild bundles, expected < 5 MB |
+| Step Functions state input/output | 256 KiB | < 8 KB per state (IDs + outcome codes only; `AC-11`) |
+| DynamoDB `TransactWriteItems` | 100 actions, 4 MB, no duplicate item | ≤ 52 actions |
+| DynamoDB `BatchWriteItem` | 25 requests, 16 MB, not atomic, no conditions | 25-item chunks + retries (§5.6) |
+| DynamoDB item size | 400 KB | Job reports capped at 64 KB; history details at 32 KB |
+| DynamoDB GSI reads | Eventually consistent only | GSI used only for event listing |
+| HTTP API integration timeout | 30 s | Lambda timeout 20 s; p95 target < 3 s |
+| HTTP API payload | 10 MB | Import body ≤ 1 MB |
+
+### 11.3 Step Functions Workflow Design
+
+- **State contracts** (everything else is in DynamoDB):
+  - Execution input: `{ "jobId", "eventId" }` (mode and options are read from the job item).
+  - `LoadAndCheckFeasibility` → `{ "check": "FEASIBLE"|"INFEASIBLE"|"INVALID_INPUT", "inputDataVersion" }`
+  - `OptimizeAndStagePlan` → `{ "solve": "STAGED"|"NO_SOLUTION_FOUND"|"INFEASIBLE", "planId"?, "assignmentCount"? }`
+  - `VerifyStagedPlan` → `{ "verify": "VERIFIED"|"INPUT_CHANGED"|"INVALID" }` — `VERIFIED`: complete and valid against current data (plan `DRAFT`, flagged stale if `dataVersion` moved on); `INPUT_CHANGED`: data changed during the run and the plan is no longer valid; `INVALID`: incomplete or invalid although data did not change (an optimizer/persistence bug). The latter two set the plan `ABANDONED`.
+  - Each task's result is merged with `ResultSelector`/`ResultPath` so only these fields (from `$.Payload`) are carried forward.
+- **Retries**: every Lambda task retries `Lambda.ServiceException`, `Lambda.AWSLambdaException`, `Lambda.SdkClientException`, `Lambda.TooManyRequestsException` (interval 2 s, backoff 2.0, max 3 attempts). Handlers are **idempotent**: deterministic `planId`, conditional status transitions that accept "already in target state", deterministic assignment keys.
+- **Failure handling**: `Catch States.ALL` on every task → `MarkJobFailed` (records `errorCode`, sets any `STAGING` plan to `ABANDONED`) → `Fail` state. `FinalizeJob` maps business outcomes: `INVALID_INPUT`, `INFEASIBLE`, `NO_SOLUTION_FOUND`, `SUCCEEDED`, or `FAILED` with `errorCode` `INPUT_CHANGED_DURING_RUN` / `VERIFICATION_FAILED`.
+- **Start failures**: if `StartExecution` fails after the job item was written, the API marks the job `FAILED` (`WORKFLOW_START_FAILED`) and returns `500`.
+- **Why Step Functions is meaningful here**: it orchestrates validation → branching on feasibility → compute → verification → finalization, isolates the heavy compute from the 30 s API path, provides per-step retries, and gives an auditable execution history per job (useful in the demo video).
+
+### 11.4 IAM (least privilege)
+
+DynamoDB transactions are authorized on their **underlying item actions** (verified): `PutItem`, `UpdateItem`, `DeleteItem`, and `ConditionCheckItem` for `ConditionCheck` actions; no separate "transact" permission is relied on.
+
+| Principal | Permissions |
+| :--- | :--- |
+| `ApiFunction` | `dynamodb:GetItem, Query, PutItem, UpdateItem, DeleteItem, ConditionCheckItem, BatchWriteItem` on the table; `dynamodb:Query` on `GSI1`; `states:StartExecution` on `OptimizationWorkflow`; `lambda:InvokeFunction` on `CleanupEventFunction` (`P1`). |
+| Workflow task functions | `GetItem, Query, PutItem, UpdateItem, ConditionCheckItem` (+ `BatchWriteItem` for `OptimizeAndStagePlan`) on the table only. |
+| `CleanupEventFunction` | `Query, BatchWriteItem, DeleteItem, UpdateItem` on the table. |
+| State machine role | `lambda:InvokeFunction` on the five workflow functions only; CloudWatch Logs delivery if execution logging is enabled. |
+
+### 11.5 AWS Console vs. AWS CLI / SAM CLI Responsibilities
+
+| Task | Where | Notes |
+| :--- | :--- | :--- |
+| Account setup, billing alarm / AWS Budget, enable region | **Console** | One-time, by the account owner. |
+| CLI credentials (IAM Identity Center/SSO or IAM user) | **Console** + `aws configure sso` / `aws configure` | Never commit credentials. |
+| Validate, build and deploy backend stack (DynamoDB, Cognito, HTTP API, Lambdas, state machine, log groups, IAM) | **SAM CLI**: `sam validate --lint`, `sam build`, `sam deploy --guided` (first time) then `sam deploy` | Infrastructure is never created by hand in the console. |
+| Local handler testing | **SAM CLI**: `sam local invoke`, `sam local start-api` | Step Functions workflow is tested against a deployed dev stack. |
+| Run/inspect a workflow execution | **AWS CLI** `aws stepfunctions start-execution` / `describe-execution`; **Console** for the visual execution graph | Console graph is useful for the demo video. |
+| Logs | `sam logs --tail` or **Console** (CloudWatch) | |
+| Create demo user | **AWS CLI** `aws cognito-idp admin-create-user` or app sign-up | |
+| Amplify Hosting app + Git connection + env vars | **Console** (Amplify) | Needs a hosted Git remote and repository authorization. Build settings come from `infra/amplify.yml`. |
+| Teardown | **SAM CLI** `sam delete`; Amplify app deleted in **Console** | |
 
 ---
 
 ## 12. Security Architecture
 
-- **Authentication**: Cognito User Pool JWT enforced at API Gateway before Lambda invocation.
-- **Authorization / Tenant Isolation**: Every backend service extracts `callerSub` from `event.requestContext.authorizer.jwt.claims.sub` and verifies `weddingEvent.ownerId === callerSub` before returning or mutating any entity.
-- **Least-Privilege IAM**:
-  - API Lambdas: scoped `dynamodb:GetItem`, `Query`, `PutItem`, `UpdateItem`, `DeleteItem`, `BatchWriteItem` on `ShaadiSeatingTable` and its 2 GSIs, plus `states:StartExecution` on `OptimizationStateMachine` only.
-  - Step Functions role: `lambda:InvokeFunction` scoped strictly to the 4 workflow Lambdas.
-- **Input Validation**: Strict boundary validation in `packages/domain` and `packages/backend` (max payload sizes, integer bounds, enum checks, no arbitrary code execution).
-- **Data Protection**: TLS 1.2+ in transit; DynamoDB encryption at rest; no secrets committed to repo (environment variables / Cognito public client IDs only).
+- **Authentication**: Cognito JWT verified by the HTTP API authorizer before Lambda runs.
+- **Authorization**: `callerSub` from `requestContext.authorizer.jwt.claims.sub`; every event-scoped operation loads the event and checks `ownerId`.
+- **Input validation**: request schemas, size limits (import ≤ 1 MB, batch RSVP ≤ 50), `IV-*` rules, budget clamping.
+- **Least-privilege IAM** (§11.4); no wildcard resources except where a service requires it.
+- **Data protection**: TLS in transit; DynamoDB encryption at rest; no secrets in the repo (Cognito pool/client IDs are public configuration). Guest names and dietary notes are personal data: logs contain IDs, never names or notes.
 
 ---
 
-## 13. Testing Strategy
+## 13. Testing & Debugging Strategy
 
-| Layer | Framework / Tool | Scope & Coverage Targets |
-| :--- | :--- | :--- |
-| **Domain (`packages/domain`)** | Vitest | Entity factories, `Relationship` canonical ordering (`guestA < guestB`), boundary validation errors. |
-| **Validator (`packages/validator`)** | Vitest | Exhaustive unit tests for every `HC-01`..`HC-07` violation, `SP-01`..`SP-05` scoring accuracy, compound `WC+Warm` feasibility edge cases, manual move delta checks. |
-| **Optimizer (`packages/optimizer`)** | Vitest + Property Tests | Constructive repair tests, determinism tests (same seed -> identical JSON output), RSVP incremental churn tests (`>= 90%` stability), and **400-guest synthetic benchmark** verifying `isValid === true` and execution time. |
-| **Persistence (`packages/persistence`)** | Vitest + `aws-sdk-client-mock` | Key builder assertions, optimistic lock `ConditionalCheckFailedException` -> `ConflictError`, `TransactWriteItems` swap structure. |
-| **Backend (`packages/backend`)** | Vitest + `aws-sdk-client-mock` | Handler auth/ownership enforcement (`403` on mismatched `ownerId`), `422` rejection on invalid manual swaps, Step Functions task handler contracts. |
-| **Frontend (`apps/web`)** | Vitest + React Testing Library | Dashboard rendering, zone/wheelchair badges, drag-and-drop constraint feedback banner, RSVP diff modal. |
+> **Verification policy**: tests are reported as passing only after they have actually been executed against implemented code. No application code or tests exist yet.
 
-> **Verification Policy**: Tests are only reported as passing after actual execution against implemented code. No test results exist in Milestone 1.
+Planned tooling (installed in M2 or later, not yet): Vitest, `fast-check` (property tests), `aws-sdk-client-mock`, React Testing Library + jsdom, Playwright, optional DynamoDB Local (Docker).
+
+| # | Layer | Tool | What is tested | Milestone |
+| :--- | :--- | :--- | :--- | :--- |
+| 1 | **Domain unit** | Vitest | Factories, `IV-01`..`IV-06`, ID helpers (deterministic import IDs), relationship normalization, canonicalization, sample-wedding generator determinism and statistics (400 confirmed, overlap guests, warm demand > supply). | M2 |
+| 2 | **Hard-constraint verification** | Vitest | One failing and one passing fixture per `HC-01`..`HC-07` and per violation code; compound wheelchair+warm; locked non-wheelchair guest in wheelchair seat; `slotType` mismatch. | M3 |
+| 3 | **Feasibility** | Vitest | `AC-02` cases (`F1`–`F5` with exact deficits), clique proofs `F6`–`F8`, warnings, locked-seat accounting. | M3 |
+| 4 | **Soft-preference scoring** | Vitest | Hand-computed fixtures for each `SP-*`, applicability/normalization (score ∈ [0,100] for random weights), same-family friend edges excluded, `delta` vs full recompute equality. | M3 |
+| 5 | **Property-based** | fast-check | (a) Any optimizer output on random small valid instances passes `validatePlan`; (b) `F1`–`F5` agree with a brute-force solver on tiny conflict-free instances (confirms the exactness claim, §7.1); (c) `INFEASIBLE` is only returned when brute force finds no solution; (d) scores always in [0,100]; (e) move operators preserve invariants. | M3–M4 |
+| 6 | **Optimizer unit** | Vitest | PRNG sequence, constructive ordering, repair, each move operator, seat assigner (wheelchair seats, locked seats, family adjacency), explanations, `PlanDiff`. | M4 |
+| 7 | **Determinism** | Vitest | Same seed → deep-equal output (in-process and in a child process); shuffled input → same output; different seeds → valid outputs; `SAFETY_TIMEOUT` sets `deterministic: false` (injected clock). | M4 |
+| 8 | **400-guest benchmark** | Vitest bench / script | Sample wedding, `FULL` and `INCREMENTAL`: median and p95 compute time over ≥ 5 seeds, iterations, score, `terminationReason`; record Node version and machine. Results are logged in `DEVELOPMENT_LOG.md` only when actually run; compared against `NFR-01`/`NFR-02` targets; used to set `OD-01` budgets. Repeat on the deployed Lambda in M6. | M4, M6 |
+| 9 | **Incremental RSVP** | Vitest | `AC-06` scenario; locked-invalid cases; newly confirmed wheelchair+warm guest requiring repair; surge above capacity → `INFEASIBLE`; churn metric correctness. | M4 |
+| 10 | **DynamoDB repository** | Vitest + `aws-sdk-client-mock`; optional DynamoDB Local | Key builders; conditional expressions; `409` mapping; transaction builders (≤ 100 actions, no duplicate items); batch writer chunking, `UnprocessedItems` retry/backoff with fake timers, failure reporting; staged plan state machine (`STAGING → DRAFT → ACTIVE`, `ABANDONED` never activatable); import idempotency/resume. | M5 |
+| 11 | **Backend integration** | Vitest (in-memory repositories + mocked SFN) | Route auth (`401`/`403`), ownership, validation errors (`400`/`422`), batch RSVP atomicity (`AC-07`), activation re-validation (`AC-09`), Step Functions task handlers: idempotent retries, outcome mapping, payload size `< 8 KB` (`AC-11`), mid-staging failure (`AC-08`). | M5 |
+| 12 | **Frontend component** | Vitest + RTL | Table card occupancy/zone/wheelchair badges (icon + text), filters, feasibility banner per outcome status, job polling states, import dialog errors, diff summary; accessibility queries by role/label. | M7 |
+| 13 | **AWS integration** | Script/Vitest against a deployed **dev** stack | `sam validate --lint`; authenticated CRUD; import sample wedding; run optimization end-to-end through Step Functions; verify terminal status, DynamoDB items, CloudWatch logs; deliberately infeasible event → `INFEASIBLE`; measure deployed timings. | M6 |
+| 14 | **End-to-end** | Playwright | Sign in → create event → load sample wedding → optimize → dashboard shows 400 seated → confirm a late family → incremental re-optimize → activate → verify diff. This flow is also the demo-video script (`DR-03`). | M8 |
+
+### 13.1 Debugging Protocol
+
+1. **Reproduce** — capture the failing input (event snapshot export, seed, options, job ID / execution ARN, request ID) and reproduce locally; for optimizer issues, reproduce with the pure package and the same seed.
+2. **Isolate the module** — use the module boundaries: `domain` (data), `validator` (rule), `optimizer` (search), `persistence` (storage), `backend` (orchestration), `infra` (permissions/config), `apps/web` (UI). Check Step Functions execution history and CloudWatch logs by `jobId`.
+3. **Find the root cause** — explain *why* it fails (not only where); confirm with a minimal failing test.
+4. **Smallest safe fix** — change only the responsible module; do not weaken hard constraints, validation or outcome classification to make a test pass.
+5. **Regression test** — add the minimal failing case (fixed seed for optimizer issues) to the suite.
+6. **Re-run relevant tests** — the affected package's tests.
+7. **Run broader tests** when the fix touches shared code (`domain`, `validator`, persistence keys) or contracts: full workspace tests, determinism and benchmark suites.
+8. **Update documentation** — record the issue, cause, fix and actual test results in `DEVELOPMENT_LOG.md`; update requirements/architecture if behaviour or contracts changed.
 
 ---
 
-## 14. Key Technical Decisions (ADRs)
+## 14. Architecture Decision Records
 
-1. **ADR-001 — JavaScript (ESM) + JSDoc instead of TypeScript**: Explicitly chosen per project requirements; provides zero-transpile execution in Node.js 24 while preserving IDE type checking and clear module contracts via JSDoc typedefs.
-2. **ADR-002 — DynamoDB Single-Table Design with 2 GSIs**: Minimizes operational overhead and supports loading an entire 400-guest wedding event in a single fast `Query`, while `GSI2` enables table-specific seat lookups without scanning.
-3. **ADR-003 — API Gateway HTTP API v2 over REST API v1**: Lower latency, ~70% lower cost, and native Cognito JWT authorizer support.
-4. **ADR-004 — AWS Step Functions Standard Workflow for Optimization**: Decouples API Gateway's 29-second timeout from optimization runs, provides clean state transitions (`QUEUED -> VALIDATING -> RUNNING -> SUCCEEDED/INFEASIBLE/FAILED`), and enables defense-in-depth validation before persistence.
-5. **ADR-005 — Constructive Most-Constrained-First + Multi-Start Simulated Annealing**: Ideal for 400-guest constrained combinatorial seating where exact MIP/ILP solvers require native binaries or heavy runtimes; pure JS SA + repair runs in seconds inside a standard Node.js Lambda with zero native dependencies and full determinism.
-6. **ADR-006 — Non-Wheelchair Guests Permitted in Unused Wheelchair Slots**: Reflects real venue operations (wheelchair spaces are floor slots where a standard chair can be placed if unoccupied by a wheelchair user), preventing artificial capacity deadlocks while strictly reserving slots for `requiresWheelchair` guests via `HC-03`.
-7. **ADR-007 — AWS SAM for IaC**: Simpler local Lambda/API testing (`sam local`) and concise serverless resource declarations tailored to Lambda + API Gateway + Step Functions + DynamoDB.
+1. **ADR-001 — JavaScript (ESM) + JSDoc instead of TypeScript.** Project requirement; zero-transpile execution with JSDoc-based editor type checking.
+2. **ADR-002 — DynamoDB single-table design with one GSI** *(revised 2026-12-18)*. All per-event access is within the event partition with strongly consistent reads; one GSI lists an owner's events. The second GSI and guest/plan/job GSI keys were removed to avoid eventually consistent reads and unnecessary write amplification.
+3. **ADR-003 — API Gateway HTTP API.** Lower cost/latency than REST APIs and native JWT authorizers. Its 30 s integration limit is why no optimization runs synchronously.
+4. **ADR-004 — Step Functions Standard workflow for optimization** *(revised)*. Validation, feasibility branching, compute, verification and finalization as separate idempotent tasks with retries and failure handling, decoupled from the 30 s API limit.
+5. **ADR-005 — Constructive most-constrained-first + simulated annealing.** Pure-JS, dependency-free, deterministic under iteration budgets; avoids native MIP/CP solvers in Lambda. Trade-off: no optimality guarantee and possible `NO_SOLUTION_FOUND` on hard instances.
+6. **ADR-006 — Non-wheelchair guests may use unused wheelchair seats.** Matches venue practice (removable chairs) and avoids wasted capacity; `HC-03` still reserves wheelchair seats for wheelchair users.
+7. **ADR-007 — AWS SAM for IaC.** Concise serverless definitions, esbuild bundling, `sam local`.
+8. **ADR-008 — Staged plan persistence; references-only workflow payloads** *(new)*. Plans are written as `STAGING`, verified complete and valid, then marked `DRAFT`; only `DRAFT`/`ARCHIVED` plans can be activated, via a conditional transaction. Large data never passes through Step Functions (256 KiB limit).
+9. **ADR-009 — Iteration-based search budgets with a separate safety timeout** *(new)*. Deterministic results under identical inputs; the wall-clock safety timeout is a non-deterministic backstop whose use is recorded.
+10. **ADR-010 — Event `dataVersion` for stale-plan detection** *(new)*. One monotonically increasing counter per event, bumped atomically with every seating-input change, recorded on each plan; activation re-validates and conditions on it.
+11. **ADR-011 — Deterministic, create-only bulk import** *(new)*. IDs derived from `externalId` prevent duplicates despite non-atomic `BatchWriteItem`; existing entities are skipped; imports are resumable by `importId`.
 
 ---
 
 ## 15. Development Milestones
 
-| Milestone | Scope | Key Deliverables | Status |
+| Milestone | Scope | Key deliverables | Status |
 | :--- | :--- | :--- | :--- |
-| **M1** | **Project Architecture & Authoritative Docs** | `PROJECT_CONTEXT.md`, `PROJECT_REQUIREMENTS.md`, `ARCHITECTURE.md`, `DEVELOPMENT_LOG.md` | **Completed (Pending Review)** |
-| **M2** | **Monorepo Scaffolding & Domain Layer** | Root npm workspaces, ESLint boundary rules, Vitest config, `packages/domain` + unit tests | Not Started |
-| **M3** | **Constraint Validation Engine** | `packages/validator` (`HC-01`..`HC-07`, `SP-01`..`SP-05`, feasibility pre-check, delta check) + unit tests | Not Started |
-| **M4** | **Seating Optimization Engine** | `packages/optimizer` (PRNG, constructive + repair, multi-start SA, seat slot assigner, incremental RSVP re-optimizer, explanations, 400-guest benchmark) | Not Started |
-| **M5** | **Persistence & Backend Services** | `packages/persistence` (DynamoDB repos) + `packages/backend` (services, HTTP & Step Functions handlers) + mocked tests | Not Started |
-| **M6** | **AWS Infrastructure** | `infra/template.yaml` (SAM), `optimization-workflow.asl.json`, Cognito & IAM policies, `amplify.yml` | Not Started |
-| **M7** | **Visual Seating Dashboard (Frontend)** | `apps/web` (React + Vite + Tailwind, auth, CRUD pages, interactive floor/table dashboard, drag-and-drop with live preview, RSVP diff, history/explanations) + UI tests | Not Started |
-| **M8** | **Integration Verification & Release Prep** | Full workspace test pass, 400-guest E2E validation, security/accessibility review, deployment guide | Not Started |
+| **M1** | Architecture & docs | Four authoritative documents; Task 2 independent review | **Completed** (review 2026-12-18) |
+| **M2** | Monorepo scaffolding & domain | npm workspaces, `eslint.config.js` boundaries, Vitest workspace, `packages/domain` (enums, models, IDs, `IV-*`, canonicalization, `generateSampleWedding`) + tests | Not Started |
+| **M3** | Validator | `F1`–`F8`, `HC-01`..`HC-07` registry, `SP-01`..`SP-05` + normalization, `validatePlan`, `validateAdjustment` + unit/property tests | Not Started |
+| **M4** | Optimizer | PRNG, state, constructive + repair, annealing (relocate/swap/family-block), seat assigner, re-optimizer, diff, explanations + determinism tests + 400-guest benchmark | Not Started |
+| **M5** | Persistence & backend | Repositories, batch writer, transactions, staged plans, import, services, HTTP router, Step Functions task handlers + tests | Not Started |
+| **M6** | AWS infrastructure | `template.yaml`, ASL definition, Cognito, IAM, `amplify.yml`; dev deployment; AWS integration tests | Not Started |
+| **M7** | Frontend | Auth, events, guests/families, tables/zones, import + sample wedding, dashboard, optimize/re-optimize, batch RSVP, activation, diff summary + component tests | Not Started |
+| **M8** | Integration & submission | E2E test, P1 items as time allows, writeup (`DR-02`), demo video (`DR-03`), public repo (`DR-01`) | Not Started |
+
+### 15.1 Hackathon Delivery Plan
+
+The submission form closes at **midnight IST, 20 Dec 2026** (`OD-08`). The critical path is M2 → M3 → M4 (pure core, testable without AWS) in parallel with M6 scaffolding, then M5 → M7 → M8. If time runs short, cut in this order and never cut `P0`: `P2` items → event deletion → CSV import parsing → visual diff view → history → explanations UI → CSV export → manual adjustments/locking. The writeup and demo video (`DR-02`, `DR-03`) must be reserved time on the final day.

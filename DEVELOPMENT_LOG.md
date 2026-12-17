@@ -64,3 +64,98 @@ Updated all four authoritative documentation files prior to the independent arch
 
 ### Unresolved Issues
 - **Optimization budget** and **Multi-event guest list sharing** remain open questions from Task 1 for architecture review.
+
+---
+
+## 2026-12-18 — Task 2: Independent Architecture Review & Project Validation
+
+### Summary
+Independent review of all four authoritative documents against the official Winter Hacks brief and official AWS documentation. The review was interrupted once after the reading/research phase (checkpoint reported 26 issues, no files modified). After the user initialized Git and committed the baseline (`bc334c5`), all 26 issues were resolved in the documents. Documentation only: no application source code, dependencies, AWS resources or deployments were created.
+
+### Sources Consulted
+- **Official Winter Hacks page** — `https://www.wemakedevs.org/aws/winter` (fetched 2026-12-17): idea wording ("away from the draught", "those two uncles", "everyone wants the same warm tables", "a family RSVPs at the last minute"), suggested services (Amplify, Step Functions, Lambda), deliverables (repo, writeup, demo video under 3 minutes, no live demo), deadline (form closes midnight IST, Sun 20 Dec 2026), judging criteria, AWS-usage rule for prizes. The Judges and Rules sub-pages were **not** reviewed.
+- **AWS documentation** (fetched 2026-12-17/18):
+  - Lambda runtimes (`lambda-runtimes.html`): `nodejs24.x` supported (deprecation listed 2028-04-30); `nodejs26.x` and `nodejs22.x` also listed; `nodejs20.x` no longer listed; all supported runtimes support arm64.
+  - Lambda quotas / timeout / memory (`gettingstarted-limits.html`, `configuration-timeout.html`, `configuration-memory.html`): timeout max 1 800 s for standard functions; memory 128–10 240 MB; 1 769 MB ≈ one vCPU; 6 MB sync payloads; 50 MB zipped / 250 MB unzipped packages.
+  - Step Functions quotas (`service-quotas.html`): 256 KiB max input/output per task, state or execution.
+  - DynamoDB `TransactWriteItems` API + quotas: up to 100 actions, 4 MB aggregate, no two actions on the same item; 400 KB item limit.
+  - DynamoDB `BatchWriteItem` API: up to 25 put/delete requests, 16 MB, not atomic as a whole, `UnprocessedItems` + exponential backoff, no conditions, cannot put and delete the same item in one call.
+  - DynamoDB transactions IAM (`transaction-apis-iam.html`): authorized via underlying `PutItem`/`UpdateItem`/`DeleteItem`/`GetItem`; `dynamodb:ConditionCheckItem` for `ConditionCheck`.
+  - DynamoDB GSI page: GSIs support eventually consistent reads (no strongly consistent reads stated).
+  - API Gateway HTTP API quotas: 30 s max integration timeout; 10 MB payload.
+
+### Issues Reviewed and Corrections Made
+
+**Group A — Critical architecture & data integrity**
+1. *Step Functions 256 KiB limit* — workflow redesigned to pass only `{jobId, eventId, planId, outcome codes}`; tasks load from and write to DynamoDB (`ADR-008`, ARCHITECTURE §11.3, `AC-11`).
+2. *Partially persisted plans* — staged persistence `STAGING → (verify count + validatePlan) → DRAFT → ACTIVE`; `STAGING`/`ABANDONED` never activatable; activation is a ≤ 5-action conditional transaction (ARCHITECTURE §5.5, `AC-08`).
+3. *Non-deterministic wall-clock budget* — iteration/plateau budgets with a separate safety timeout recorded as `terminationReason = SAFETY_TIMEOUT`, `deterministic: false`; input canonicalization (`ADR-009`, `NFR-03`).
+4. *Infeasibility misclassification* — new terminal statuses `INVALID_INPUT` and `NO_SOLUTION_FOUND`; `INFEASIBLE` only with a proof from `F1`–`F8` (REQUIREMENTS §4, `AC-03`).
+5. *SA only checked HC-01..HC-04* — all moves checked for every touched guest; HC-05/06 preserved by construction, HC-07 by Phase 3, all seven re-checked by postcondition and by `VerifyStagedPlan` (ARCHITECTURE §8.4).
+6. *DynamoDB consistency* — job SK changed to `JOB#<jobId>` (strongly consistent `GetItem` polling); GSI2 and guest/plan/job GSI keys removed; blind-write condition `attribute_not_exists(version) OR ...` removed; per-prefix snapshot queries (ARCHITECTURE §5.1–5.3, `ADR-002` revised).
+
+**Group B — Requirements & optimization consistency**
+7. *P0/P1 contradictions* — manual adjustments + locking → `P1`; incremental re-opt + `PlanDiff` summary → `P0`; visual diff → `P1`; change table in REQUIREMENTS §9.1.
+8. *3-way rotation* — `P2` stretch operator everywhere.
+9. *Weights summing to 90* — FULL weights now 40/25/20/15/0 = 100; score normalized by applicable weight sum for any weights (REQUIREMENTS §3.1–3.2).
+10. *Adjacency not scored* — FR-07 now states table-level co-location is scored; seat adjacency is a best-effort Phase 3 ordering rule.
+11. *Incoherent SP-04* — replaced by a single utilization metric (`min(1, fill/0.6)` averaged over used tables).
+12. *Friend priority / CONFLICT priority* — `FRIEND` priority `1 NORMAL | 2 HIGH | 3 VERY_HIGH`; `CONFLICT.priority = null`; one relationship per pair (`IV-02`); same-family friend edges excluded from SP-02 to avoid double counting.
+13. *Vague wheelchair-to-warm rule, wrong AC-2 example* — explicit checks `F1`–`F8` incl. `F5` (warm capacity including wheelchair overflow); AC-02 rewritten with four exact examples.
+14. *Stale-plan detection* — event `dataVersion` bumped atomically with every seating-input change; plans record `inputDataVersion`; activation re-validates and conditions on it (`ADR-010`, `AC-09`).
+15. *Plus-ones & pending reservations* — both deferred to `P2` (`OD-02`, `OD-03`); MVP adds spare-capacity warnings for pending guests.
+
+**Group C — AWS, infrastructure & reliability**
+16. *Event deletion* — `DELETING` status + async idempotent `CleanupEventFunction` (`P1`, ARCHITECTURE §5.8).
+17. *Lambda memory/time* — optimizer Lambda 1 769 MB (one vCPU; solver is single-threaded), 120 s timeout, 60 s solver safety timeout; all performance numbers labelled as unverified targets.
+18. *API timeout* — `ApiFunction` timeout 20 s vs 30 s HTTP API limit; p95 design target < 3 s; ADR-003/004 corrected (was "29 s").
+19. *BatchWriteItem import* — create-only, deterministic IDs from `externalId`, client `importId` for idempotent resume, 25-item chunks, `UnprocessedItems` retry with exponential backoff + jitter, `207` partial-failure reporting (ARCHITECTURE §5.6–5.7, `ADR-011`, `AC-10`); endpoint renamed `POST /guests/bulk` → `POST /import`.
+20. *Transaction limits & IAM* — transaction catalogue with action counts (max 52), duplicate-item rule, IAM via underlying actions + `ConditionCheckItem` (ARCHITECTURE §5.4, §11.4).
+21. *Console vs CLI/SAM* — responsibility table (ARCHITECTURE §11.5).
+22. *Testing & debugging* — 14-layer test plan and 8-step debugging protocol (ARCHITECTURE §13).
+
+**Group D — Scope & documentation**
+23. *Exports* — `FR-14`: CSV `P1` (client-side), PDF `P2`; not officially required.
+24. *Workflow payload & failure recovery docs* — state contracts, retries, catch handler, idempotency, start-failure handling (ARCHITECTURE §11.3).
+25. *Folder tree* — stray `packages/apps/` line and persistence indentation fixed; handlers renamed to the new workflow; `e2e/` added.
+26. *Tooling/boundaries/links* — `.eslintrc.cjs` → `eslint.config.js` (flat config); `apps/web` may import `aws-amplify/auth` only, never `@aws-sdk/*`; all links relative.
+
+### Additional Findings Corrected
+- `wheelchairSlots > capacity` moved from a hard constraint (HC-01) to input validity (`IV-01`).
+- `HC-07` now also checks `slotType` consistency with `seatNumber` and references to existing tables.
+- Locked non-wheelchair guests in wheelchair seats reduce available wheelchair seats (feasibility + optimizer state).
+- Official wording corrected ("draught", not "cold drafts"); official deliverables and deadline recorded (`DR-01`..`DR-03`); traceability table added.
+- New `P0` requirements: `FR-15` (JSON import + deterministic 400-guest sample wedding — the demo data path) and `FR-16` (atomic batch RSVP).
+- "Graviton2" removed (architecture stated only as `arm64`); runtime choice `nodejs24.x` kept (supported; `nodejs26.x` noted).
+- Encryption statement simplified to default DynamoDB encryption at rest.
+- Previous open questions resolved: optimization budget → iteration-based (`OD-01`, to calibrate in M4); multi-event sharing → `P2`.
+
+### Decisions Finalized
+`ADR-002` (revised, one GSI), `ADR-004` (revised workflow), `ADR-008` (staged plans, reference-only payloads), `ADR-009` (iteration budgets), `ADR-010` (`dataVersion`), `ADR-011` (deterministic create-only import); priority changes per REQUIREMENTS §9.1.
+
+### Files Modified
+- [PROJECT_CONTEXT.md](./PROJECT_CONTEXT.md) — rewritten: official wording, submission/judging facts, scope by priority, workflows, stack, status, protocol additions.
+- [PROJECT_REQUIREMENTS.md](./PROJECT_REQUIREMENTS.md) — rewritten: traceability, FR-01..FR-16, HC + IV rules, scoring definitions, outcome classification, NFR-01..NFR-11, DR-01..DR-03, AC-01..AC-16, edge cases, priorities + change log, open decisions OD-01..OD-08.
+- [ARCHITECTURE.md](./ARCHITECTURE.md) — rewritten: modules/extension points, folder tree, models, DynamoDB design (keys, consistency, transactions, staged plans, batch writer, import, deletion), API, feasibility F1–F8, optimizer, re-optimizer, data flows, AWS infra (limits table, workflow, IAM, console vs CLI), testing & debugging, ADRs, milestones + delivery plan.
+- [DEVELOPMENT_LOG.md](./DEVELOPMENT_LOG.md) — this entry appended; earlier entries left unchanged as history.
+
+### Commands Executed
+- `ls -la`, `wc -l *.md`, `wc -c *.md`, `find . -type f` — inspected repository contents (only the four documents).
+- `git status`, `git log` — first run (before Git init): `fatal: not a git repository`; second run: branch `main`, clean tree, baseline commit `bc334c5 docs: establish initial project architecture`.
+- `git diff --stat HEAD` — confirmed no changes before editing.
+- Read-only web fetches of the official pages listed above (via a fetch sub-agent).
+- `grep`-based consistency scans of the four documents (see below).
+
+### Tests Performed
+- **No application tests executed** — no source code exists.
+- Documentation consistency scan only (stale-term and cross-reference checks across the four documents).
+
+### Remaining Open Questions
+`OD-01` solver budgets (calibrate in M4) · `OD-02` pending-seat reservation (P2) · `OD-03` plus-ones (P2) · `OD-04` `vipTier` usage · `OD-05` AWS region · `OD-06` hosted Git remote for repo + Amplify · `OD-07` deploy before deadline vs local demo · `OD-08` exact deadline interpretation (Rules page not reviewed). Also to confirm by tests: exactness claim of `F1`–`F5` (property tests vs brute force) and all performance targets (benchmark).
+
+### Known Risks
+- **Schedule**: submission closes midnight IST 20 Dec 2026; M2–M8 must fit in about two days. Cut order is defined in ARCHITECTURE §15.1.
+- Performance targets are unmeasured estimates.
+
+### Next Milestone
+**M2 — Monorepo scaffolding & domain layer**: root `package.json` (npm workspaces), `eslint.config.js` with boundary rules, Vitest workspace, `packages/domain` (enums, models, ID helpers incl. deterministic import IDs, `IV-01`..`IV-06`, canonicalization, `generateSampleWedding({ seed })`) with unit tests — then M3 (validator) immediately after.

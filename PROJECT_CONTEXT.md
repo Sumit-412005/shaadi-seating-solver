@@ -2,107 +2,120 @@
 
 > **Authoritative Documentation Set**
 > This repository maintains four authoritative documents in the project root. Every contributor and AI coding agent must treat them as the single source of truth:
-> - [PROJECT_CONTEXT.md](./PROJECT_CONTEXT.md) — Overview, users, workflows, stack, status, setup, and documentation protocol (this file)
-> - [PROJECT_REQUIREMENTS.md](./PROJECT_REQUIREMENTS.md) — Functional/non-functional requirements, constraints, preferences, acceptance criteria, edge cases
-> - [ARCHITECTURE.md](./ARCHITECTURE.md) — System architecture, folder structure, models, DynamoDB schema, APIs, algorithms, AWS & testing strategy
-> - [DEVELOPMENT_LOG.md](./DEVELOPMENT_LOG.md) — Chronological engineering log, verified work, test records, and next steps
+> - [PROJECT_CONTEXT.md](./PROJECT_CONTEXT.md) — Overview, official brief, users, workflows, stack, status, setup and documentation protocol (this file)
+> - [PROJECT_REQUIREMENTS.md](./PROJECT_REQUIREMENTS.md) — Requirements, priorities, constraints, scoring, outcome classification, acceptance criteria, edge cases, open decisions
+> - [ARCHITECTURE.md](./ARCHITECTURE.md) — Modules, folder structure, models, DynamoDB design, APIs, algorithms, AWS architecture, testing & debugging strategy, ADRs, milestones
+> - [DEVELOPMENT_LOG.md](./DEVELOPMENT_LOG.md) — Chronological engineering log of verified work, commands, tests and next steps
+>
+> **Last reviewed**: 2026-12-18 (Task 2 — Independent Architecture Review).
 
 ---
 
 ## Official Winter Hacks Problem Statement
 
-- **Event & Theme**: **Winter Hacks** (part of the *Bharat Builds Tour*, hosted by WeMakeDevs in collaboration with AWS Builder Center), where demonstrating meaningful AWS usage is a core evaluation criterion.
-- **Official Source**: [https://www.wemakedevs.org/aws/winter](https://www.wemakedevs.org/aws/winter) (accessed `2026-12-17`)
+- **Event**: **Winter Hacks** — event 03 of the *Bharat Builds Tour*, organised by **WeMakeDevs** in collaboration with **AWS Builder Center**. Online, 17–20 Dec 2026; teams of 1–4.
+- **Official source**: [https://www.wemakedevs.org/aws/winter](https://www.wemakedevs.org/aws/winter) (accessed 2026-12-17). The separate Judges and Rules pages have not yet been reviewed.
 
-### Core Challenge (From Official Prompt)
-Participants are asked to build an application that:
-- Seats approximately **400 guests** at a winter wedding.
-- Gives **grandparents seating away from cold drafts**.
-- Reserves **appropriate wheelchair space**.
-- Keeps **specified conflicting guests at separate tables**.
-- Finds a **feasible arrangement when many guests prefer the same warm tables**.
-- **Adjusts the arrangement** when a family confirms attendance at the last minute.
+### The "Shaadi Seating Solver" Idea (official wording)
+> "Seat 400 guests at a winter wedding. Give grandparents a spot away from the draught, leave space for wheelchairs, and keep those two uncles at separate tables."
+>
+> **The hard part:** "Finding a workable seating plan when everyone wants the same warm tables, then adjusting it when a family RSVPs at the last minute."
 
-### Officially Suggested AWS Services
-- **AWS Amplify** (frontend / full-stack hosting)
-- **AWS Step Functions** (workflow orchestration)
-- **AWS Lambda** (serverless compute)
+**Suggested AWS services**: AWS Amplify, AWS Step Functions, AWS Lambda.
 
-### Distinction: Official Prompt vs. Project Design Extensions
-The official Winter Hacks brief defines the core 400-guest winter wedding seating problem and suggests Amplify, Step Functions, and Lambda. Additional capabilities in this repository—such as multi-event management, bulk CSV/JSON guest import, drag-and-drop manual seat locking, immutable `HistoryEntry` audit trails, per-guest `SeatAssignment` explanations, and `PlanDiff` churn reporting—are **project design extensions** introduced by our architecture, not requirements directly specified by the hackathon organizers.
+### Official Submission & Judging Facts
+- **Deliverables**: a code repository, a writeup and a **demo video under three minutes**. There is no live demo — judges see the video.
+- **Deadline**: the submission form closes at **midnight IST on Sunday, 20 Dec 2026**.
+- **Judging criteria**: Idea and impact; Built on AWS; Design and usability; Execution; Demo video.
+- **AWS usage**: using AWS services or an AWS open-source project is mandatory to be eligible for a prize. Deploying to the AWS cloud is not strictly required, but this project plans to deploy (see `OD-07` in [PROJECT_REQUIREMENTS.md](./PROJECT_REQUIREMENTS.md#10-open-decisions)).
+
+### Official Brief vs. Project Design Decisions
+The official brief defines the problem in one paragraph. The following are **our modelling decisions**, not organizer requirements: interpreting "away from the draught" as a `requiresWarmSeating` flag plus `WARM`/`NEUTRAL`/`DRAFT_PRONE` table zones; wheelchair seats counted within table capacity; RSVP states (`CONFIRMED`/`PENDING`/`DECLINED`); soft preferences (family, friends, preferred zone, table utilization, stability); the specific optimization algorithm; and all extensions — JSON/CSV import, manual adjustments and locking, assignment explanations, history, exports, multi-event features. The traceability from each official sentence to our requirements is in [PROJECT_REQUIREMENTS.md §0.1](./PROJECT_REQUIREMENTS.md#01-official-winter-hacks-brief--requirement-traceability).
 
 ---
 
 ## 1. Project Overview
 
-**Shaadi Seating Solver** is a wedding seating optimization web application designed for large South Asian weddings and receptions with approximately **400 guests** across ~40–55 dining tables.
+**Shaadi Seating Solver** is a wedding seating optimization web application for large South Asian weddings: about **400 guests** across ~40–55 tables.
 
-Large weddings introduce a combinatorial seating problem that spreadsheets and manual drag-and-drop tools handle poorly:
-- Elderly guests and young children may require **warm seating zones** away from air-conditioning vents or venue doors (`DRAFT_PRONE` areas).
-- Guests using wheelchairs require **dedicated wheelchair-accessible slots** that are physically integrated into specific tables' total seating capacity.
-- Interpersonal **conflicts** (e.g., estranged relatives, divorced partners, rival family factions) must strictly be separated across different tables.
-- Multi-generational **families** and **friend circles** strongly prefer to sit together.
-- **Last-minute RSVP changes** (cancellations, late confirmations, plus-one additions, accessibility updates) routinely arrive hours before the event and require rapid re-optimization **without scrambling the entire room** or undoing manually locked VIP tables.
+It addresses the combinatorial seating problem that spreadsheets and manual tools handle poorly:
+- Grandparents and other guests who need warmth must sit at **`WARM`** tables, away from doors and draughts — while many other guests *prefer* the same warm tables.
+- **Wheelchair users** need wheelchair-accessible seats, which are counted within table capacity.
+- **Conflicting guests** ("those two uncles") must sit at different tables.
+- **Families** and **friend groups** want to sit together.
+- **Last-minute RSVPs** — typically a whole family confirming late — must be absorbed **without reshuffling the whole room**.
 
-Shaadi Seating Solver solves this by combining a deterministic, independently testable JavaScript constraint validation and optimization engine with a visual React dashboard and a serverless AWS backend.
+The solution combines a deterministic, framework-free JavaScript validation and optimization engine with a React dashboard and a serverless AWS backend in which an AWS Step Functions workflow orchestrates validation, optimization, verification and plan activation on AWS Lambda.
+
+The optimizer is a **heuristic**: it guarantees that every returned plan satisfies all hard constraints, proves infeasibility only when a sound check demonstrates it, reports "no solution found" honestly when its search budget runs out, and never claims a globally optimal plan.
 
 ---
 
 ## 2. Target Users & Personas
 
-| Persona | Primary Responsibilities | Key Pain Points | Primary Needs |
+| Persona | Responsibilities | Pain points | Needs |
 | :--- | :--- | :--- | :--- |
-| **Wedding Planner / Coordinator** | Manages multiple wedding events (Sangeet, Mehndi, Ceremony, Reception), imports guest lists, runs optimization, handles day-of floor changes. | Rebuilding seating charts manually after late RSVPs; accidentally seating conflicting guests together or exceeding wheelchair capacity. | Fast, explainable automated layouts; instant conflict/capacity warnings; minimal-churn RSVP re-optimization. |
-| **Host / Bride & Groom / Family Lead** | Reviews family groupings, marks interpersonal conflicts and friend groups, locks VIP/head tables, approves final seating plan. | Balancing delicate family politics while keeping elders comfortable and friends happy. | Clear visual dashboard grouped by family/zone; transparency into *why* each guest was placed at a table. |
-| **Venue Floor Manager** *(read/operational view)* | Verifies physical table setup: warm vs. draft-prone zones, wheelchair space placement, final seat counts per table. | Last-minute seat mismatches at the venue; missing wheelchair clearances. | Accurate table-by-table seat roster showing exact wheelchair slots, zone tags, and locked seats. |
+| **Wedding planner / coordinator** | Imports guest lists, configures tables, runs optimization, handles late RSVPs. | Rebuilding charts after late RSVPs; accidentally seating conflicting guests or exceeding warm/wheelchair capacity. | Fast valid plans, clear infeasibility explanations, minimal-churn re-optimization. |
+| **Host / family lead** | Defines families, conflicts and friend groups; approves the final plan. | Family politics; keeping elders comfortable. | Clear visual dashboard; (P1) explanations of why each guest sits where. |
+| **Venue floor manager** | Sets up tables, wheelchair spaces and zones. | Last-minute seat mismatches. | Accurate table-by-table roster with wheelchair seats and zones; (P1) CSV export. |
 
 ---
 
-## 3. Major Features
+## 3. Features by Priority
 
-1. **Wedding Event Management** — Create and manage distinct wedding events (e.g., Reception, Sangeet, Walima) with independent guest lists, table layouts, and seating plans.
-2. **Guest and Family Management** — Manage ~400+ guests per event with RSVP status (`CONFIRMED`, `PENDING`, `DECLINED`), family grouping, wheelchair needs, warm-seating needs, and optional zone preferences.
-3. **Dining Table and Venue Management** — Configure dining tables with capacity, shape/label, seating zone, and dedicated wheelchair slot count (included within total table capacity).
-4. **Warm, Neutral, and Draft-Prone Seating Zones** — Classify venue tables into `WARM`, `NEUTRAL`, or `DRAFT_PRONE` zones and enforce strict warm-seating rules alongside soft zone preferences.
-5. **Wheelchair-Accessible Seat Allocation** — Reserve dedicated wheelchair slots (`1..wheelchairSlots`) within table capacity; strictly enforce that wheelchair users only occupy wheelchair slots while allowing unused wheelchair slots to serve standard guests when needed.
-6. **Conflicting Guest Restrictions** — Define symmetric conflict pairs (`CONFLICT`) that are strictly prohibited from sharing a table.
-7. **Family and Friend Seating Preferences** — Group family members (`familyId`) and friend links (`FRIEND` with priority 1–3) together when hard constraints allow.
-8. **Automatic Seating Optimization** — Generate constraint-compliant, high-scoring seating plans asynchronously via AWS Step Functions using a pure-JS multi-start Simulated Annealing + constructive repair engine.
-9. **Visual Seating Dashboard** — Interactive React + Tailwind CSS floor/table dashboard showing table occupancy, zones, wheelchair slots, conflict/preference indicators, and guest filters.
-10. **Last-Minute RSVP Re-Optimization** — Re-optimize an active plan after RSVP updates using an **incremental minimal-churn mode** (default) or a full re-solve, producing a clear before/after diff report.
-11. **Manual Seating Adjustments** — Drag-and-drop or move/swap guests between tables and seats with real-time client-side constraint feedback, server-authoritative validation, and optional seat locking (`isLocked`).
-12. **Seating History and Assignment Explanations** — Maintain immutable seating plan snapshots, audit history entries, plan diffs, and human-readable per-guest placement explanations (e.g., *"Seated with 5/5 Sharma family members; assigned to WARM zone as required"*).
+Priorities are defined in [PROJECT_REQUIREMENTS.md §9](./PROJECT_REQUIREMENTS.md#9-feature-prioritization).
+
+**Essential MVP (`P0`)**
+1. Wedding event management (create, edit, list).
+2. Guest and family management, including RSVP status, wheelchair and warm-seating needs and preferred zones.
+3. Table and venue management with `WARM` / `NEUTRAL` / `DRAFT_PRONE` zones and wheelchair seats.
+4. Conflict and friend relationships.
+5. Constraint validation (`HC-01`..`HC-07`) and feasibility pre-check with honest outcome classification (`INVALID_INPUT`, `INFEASIBLE`, `NO_SOLUTION_FOUND`, `SUCCEEDED`, `FAILED`).
+6. Automatic seating optimization via Step Functions + Lambda.
+7. JSON import and a deterministic **400-guest sample wedding** for the demonstration.
+8. Atomic batch RSVP updates (a whole family confirms at once) and incremental minimal-churn re-optimization with a `PlanDiff` summary.
+9. Plan activation with completeness and staleness checks.
+10. Visual seating dashboard.
+11. Meaningful AWS integration: Amplify Hosting, API Gateway, Cognito, Lambda, Step Functions, DynamoDB, CloudWatch, deployed with AWS SAM.
+
+**Important Enhancements (`P1`)**: manual move/swap and seat locking; assignment explanations; seating history; CSV export; CSV import parsing; visual plan-diff view; event deletion.
+
+**Optional Stretch (`P2`)**: free-form floor-plan editor; advanced analytics; extra optimization operators (3-way rotation); weight-tuning UI; multi-event enhancements; PDF export; plus-one modelling; pending-seat reservations.
 
 ---
 
 ## 4. Core User Workflows
 
-1. **Event & Venue Setup**: Planner creates a Wedding Event, defines Dining Tables (capacity, wheelchair slots, zone: `WARM` / `NEUTRAL` / `DRAFT_PRONE`), and optionally positions them on the visual floor grid.
-2. **Guest, Family & Relationship Setup**: Planner adds or bulk-imports ~400 guests, assigns families, flags `requiresWheelchair` and `requiresWarmSeating`, sets RSVP statuses, and records `CONFLICT` and `FRIEND` relationships.
-3. **Feasibility Check & Auto-Optimization**: Planner triggers optimization (`POST /api/v1/events/{eventId}/optimize`). The system runs an immediate feasibility check, launches the Step Functions optimization workflow, polls job progress, and displays the newly generated `SeatingPlan` with score breakdown and per-guest explanations.
-4. **Review & Manual Adjustments**: Planner/Host inspects the visual dashboard, locks VIP/head table assignments (`isLocked: true`), and performs manual drag-and-drop swaps. Invalid moves (e.g., creating a conflict or violating warm seating) are blocked immediately with specific constraint violation messages.
-5. **Last-Minute RSVP Change & Incremental Re-Optimization**: Guests switch between `CONFIRMED`, `PENDING`, and `DECLINED`. Planner triggers `POST /api/v1/events/{eventId}/reoptimize` in `INCREMENTAL` mode. Newly declined/pending guests are removed, newly confirmed guests are placed into freed or minimally swapped slots, locked seats remain untouched, and a `PlanDiff` summarizes exact changes (`added`, `removed`, `moved`, `unchanged`, `churnRate`).
-6. **History & Audit Review**: Planner inspects past plan versions, compares score improvements, and reviews per-guest explanations and adjustment history before exporting or finalizing the floor plan.
+1. **Setup**: create an event; define tables (capacity, wheelchair seats, zone) or import them.
+2. **Guests & relationships**: add guests and families, or click **"Load sample 400-guest wedding"** / import JSON; mark wheelchair and warm-seating needs; record conflicts and friend links.
+3. **Optimize**: run the feasibility pre-check (instant), then start optimization (`POST /api/v1/events/{eventId}/optimize`). The Step Functions workflow validates input, checks feasibility, optimizes, stages and verifies the plan. The UI polls the job and shows the plan with its score breakdown — or a clear `INFEASIBLE` / `NO_SOLUTION_FOUND` explanation.
+4. **Review & activate**: inspect the dashboard and activate the plan.
+5. **Late RSVP**: a family confirms at the last minute → one atomic batch RSVP update → the active plan is flagged out of date → `INCREMENTAL` re-optimization (`POST /api/v1/events/{eventId}/reoptimize`) seats the family while keeping other guests where they were → review the `PlanDiff` summary and activate.
+6. **(P1) Adjust & audit**: manual moves/swaps with live validation, seat locks, explanations, history, CSV export.
 
 ---
 
 ## 5. Technology Stack & Architectural Principles
 
-| Layer | Technology Choice | Notes |
+| Layer | Choice | Notes |
 | :--- | :--- | :--- |
-| **Language** | **JavaScript (ES Modules) + JSDoc** | Strictly JavaScript rather than TypeScript across all packages and frontend. |
-| **Frontend** | React, Vite, JavaScript, Tailwind CSS | Hosted on **AWS Amplify Hosting**. Never imports AWS SDK directly. |
-| **Backend Compute** | Node.js 24.x LTS (ESM), AWS Lambda (ARM64) | Stateless API handlers and Step Functions task handlers. |
-| **API Layer** | Amazon API Gateway (HTTP API v2) | Secured with Amazon Cognito User Pool JWT Authorizer. |
-| **Orchestration** | AWS Step Functions (Standard Workflow) | Orchestrates input loading, feasibility check, optimization, verification, and persistence. |
-| **Database** | Amazon DynamoDB (Single-Table Design) | `PAY_PER_REQUEST` billing, PITR enabled, accessed via **AWS SDK for JavaScript v3**. |
-| **IaC** | AWS SAM (`template.yaml` + ASL JSON) | Reproducible serverless stack definition. |
-| **Testing** | Vitest, React Testing Library, `aws-sdk-client-mock` | Unit, property-based, integration, and 400-guest benchmark tests. |
+| **Language** | JavaScript (ES Modules) + JSDoc | No TypeScript (`ADR-001`). |
+| **Frontend** | React, Vite, Tailwind CSS | Hosted on **AWS Amplify Hosting**. Uses `aws-amplify/auth` for Cognito sign-in only; never imports `@aws-sdk/*` directly. |
+| **Backend compute** | AWS Lambda, **Node.js 24.x** (`nodejs24.x`, verified supported), arm64, bundled with esbuild | One HTTP router function plus five workflow task functions. |
+| **API** | Amazon API Gateway HTTP API + Cognito JWT authorizer | 30 s integration limit → nothing heavy runs synchronously. |
+| **Orchestration** | AWS Step Functions (Standard) | Validate → feasibility branch → optimize & stage → verify → finalize, with retries and failure handling. |
+| **Database** | Amazon DynamoDB, single table, one GSI, on-demand, PITR | AWS SDK for JavaScript v3. |
+| **Auth** | Amazon Cognito User Pool | |
+| **Observability** | Amazon CloudWatch Logs, Step Functions execution history | |
+| **IaC** | AWS SAM (`template.yaml` + ASL definition) | |
+| **Quality tooling (planned)** | ESLint flat config (`eslint.config.js`), Vitest, fast-check, aws-sdk-client-mock, React Testing Library, Playwright, optional DynamoDB Local | Not installed yet. |
 
-### Core Architectural Principles
-- **Seven Independent Modules**: `packages/domain`, `packages/validator`, `packages/optimizer`, `packages/persistence`, `packages/backend`, `apps/web`, and `infra/` communicate strictly through explicit interfaces.
-- **Framework- & Cloud-Free Optimizer**: `packages/optimizer` depends **only** on `packages/domain` and `packages/validator`. It has zero dependency on React, Vite, DynamoDB, Lambda, or any AWS SDK, making it 100% deterministic and locally testable.
-- **Hard Constraints Are Inviolable**: Soft preferences never override hard constraints (`HC-01` through `HC-07`). Both the optimizer and the persistence gate enforce full validation before any plan is saved.
+### Architectural Principles
+- **Seven modules** with enforced boundaries: `packages/domain`, `packages/validator`, `packages/optimizer`, `packages/persistence`, `packages/backend`, `apps/web`, `infra/`.
+- **Framework- and cloud-free core**: `domain`, `validator` and `optimizer` have no React, DOM or AWS dependencies and are deterministic under iteration budgets.
+- **Hard constraints are inviolable**: soft preferences never override `HC-01`..`HC-07`; plans are validated by the optimizer, re-verified after staging, and re-validated on activation.
+- **Small workflow payloads**: Step Functions carries IDs and outcome codes only; data lives in DynamoDB.
+- **Honest outcomes**: proven infeasibility, invalid input, search-budget exhaustion and valid-but-heuristic results are always distinguished.
 
 ---
 
@@ -110,58 +123,64 @@ Shaadi Seating Solver solves this by combining a deterministic, independently te
 
 | Aspect | Status |
 | :--- | :--- |
-| **Current Milestone** | **Milestone 1 — Complete Project Architecture & Authoritative Documentation** |
-| **Completed Work** | Complete system design, requirements specification, domain/DB/API/algorithm/AWS architecture, and documentation protocol established in the 4 root `.md` files. |
-| **Application Source Code** | Not yet created (per Task 1 scope). |
-| **Dependencies Installed** | None (per Task 1 scope). |
-| **AWS Resources / Deployment** | None created or deployed (per Task 1 scope). |
-| **Test Execution** | None executed yet (no source code exists). |
+| **Current milestone** | **M1 — Architecture & documentation: completed**, including the Task 2 independent architecture review (2026-12-18). |
+| **Next milestone** | **M2 — Monorepo scaffolding & domain layer** (see [ARCHITECTURE.md §15](./ARCHITECTURE.md#15-development-milestones)). |
+| **Repository** | Git initialized; baseline commit `bc334c5` contains the original four documents. Task 2 changes are uncommitted until the user commits them. No hosted remote yet (`OD-06`). |
+| **Application source code** | None. |
+| **Dependencies installed** | None. |
+| **AWS resources / deployment** | None. |
+| **Tests executed** | None (no code exists). Performance figures in the documents are **targets**, not measurements. |
 
 ---
 
-## 7. Planned Setup Instructions (For Milestone 2+)
+## 7. Planned Setup Instructions (M2+)
 
 > [!NOTE]
-> The repository currently contains only the four authoritative architecture documents. The commands and workspace layout below describe the **planned** setup once Milestone 2 (Monorepo Scaffolding) begins.
+> The repository currently contains only the four authoritative documents. The commands below describe the planned setup.
 
-### Prerequisites (Planned)
-- **Node.js**: `>= 24.0.0` (LTS) and `npm >= 10.x`
-- **AWS CLI v2** and **AWS SAM CLI** (for backend local invocation and deployment in Milestones 5–8)
-- **Git**
+### Prerequisites
+- Node.js `>= 24` and npm `>= 10`
+- Git
+- AWS CLI v2 and AWS SAM CLI (from M6, for deployment)
+- Docker (optional, for DynamoDB Local integration tests)
 
-### Planned Local Development Commands
+### Planned Commands
 ```powershell
-# 1. Install workspace dependencies (Milestone 2+)
-npm install
-
-# 2. Run pure-JS unit tests for domain, validator, and optimizer (no AWS required)
-npm test
-
-# 3. Run 400-guest optimizer benchmark suite (Milestone 4+)
-npm run test:benchmark
-
-# 4. Start the React + Vite frontend dev server (Milestone 7+)
-npm run dev --workspace=apps/web
+npm install                          # install workspace dependencies (M2+)
+npm test                             # unit + property tests (no AWS needed)
+npm run lint                         # ESLint incl. module-boundary rules
+npm run bench                        # 400-guest optimizer benchmark (M4+)
+npm run dev --workspace=apps/web     # Vite dev server (M7+)
+sam validate --lint; sam build; sam deploy --guided   # backend stack (M6+)
 ```
+The split between AWS Console and CLI/SAM tasks is defined in [ARCHITECTURE.md §11.5](./ARCHITECTURE.md#115-aws-console-vs-aws-cli--sam-cli-responsibilities).
 
 ---
 
 ## 8. Permanent Documentation Protocol
 
-This protocol is a permanent engineering requirement for all human developers and AI coding agents working on Shaadi Seating Solver.
+This protocol is a permanent requirement for all human developers and AI coding agents.
 
-### Before Every Major Development Task
-1. **Read** all four authoritative documents (`PROJECT_CONTEXT.md`, `PROJECT_REQUIREMENTS.md`, `ARCHITECTURE.md`, `DEVELOPMENT_LOG.md`).
-2. **Verify** that they reflect the current repository state.
-3. **Use** them as the project source of truth (never deviate from defined schemas, IDs, or boundaries without updating the docs).
+### Before Every Major Task
+1. **Read** all four authoritative documents.
+2. **Verify** that they match the repository state (`git status`, file tree).
+3. **Use** them as the source of truth; do not deviate from defined schemas, IDs, contracts or module boundaries without updating the documents.
 
 ### After Every Completed Task
-1. **Update `PROJECT_CONTEXT.md`** if project functionality, setup instructions, technologies, or milestone status changed.
-2. **Update `PROJECT_REQUIREMENTS.md`** if requirements, acceptance criteria, scope, or feature status changed.
-3. **Update `ARCHITECTURE.md`** if system design, domain models, database schema, APIs, algorithms, infrastructure, or technical decisions changed.
-4. **Append a dated entry to `DEVELOPMENT_LOG.md`** describing the work completed, files changed, commands executed, tests actually performed, observed results, known issues, and next steps.
-5. **Cross-check all four documents** for consistency (IDs, entity names, routes, module boundaries, status).
+1. Update `PROJECT_CONTEXT.md` if functionality, setup, technologies or status changed.
+2. Update `PROJECT_REQUIREMENTS.md` if requirements, acceptance criteria, scope or priorities changed.
+3. Update `ARCHITECTURE.md` if design, models, schema, APIs, algorithms, infrastructure or decisions changed.
+4. Append a dated entry to `DEVELOPMENT_LOG.md`: work done, files changed, commands executed, tests actually run with real results, known issues, next steps.
+5. Cross-check all four documents for consistency (IDs, entity names, routes, statuses, priorities).
+6. Use relative Markdown links only; no machine-specific paths.
+7. Do not create additional authoritative documents.
+
+### Debugging
+Follow the debugging protocol in [ARCHITECTURE.md §13.1](./ARCHITECTURE.md#131-debugging-protocol): reproduce → isolate module → root cause → smallest safe fix → regression test → re-run relevant tests → broader tests when needed → update documentation.
+
+### Git
+Do not commit or push automatically; commit coherent, verified milestones only, with the user's approval.
 
 ### Truthfulness Rule
-- If a document does not need a substantive change after a task, verify it and explicitly report in `DEVELOPMENT_LOG.md` that it remains current.
-- **Never** invent test results, implementation status, deployment status, or performance metrics.
+- If a document needs no change after a task, verify it and say so in `DEVELOPMENT_LOG.md`.
+- **Never** invent test results, implementation status, deployment status or performance metrics.
