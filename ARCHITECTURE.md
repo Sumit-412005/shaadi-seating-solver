@@ -2,7 +2,7 @@
 
 > **Related Documents**: [PROJECT_CONTEXT.md](./PROJECT_CONTEXT.md) | [PROJECT_REQUIREMENTS.md](./PROJECT_REQUIREMENTS.md) | [DEVELOPMENT_LOG.md](./DEVELOPMENT_LOG.md)
 >
-> **Last reviewed**: 2026-12-19 (M6 — AWS infrastructure, deployed and verified, `ADR-019`..`ADR-022`). Requirement IDs (`FR-*`, `HC-*`, `IV-*`, `SP-*`, `NFR-*`, `AC-*`, `DR-*`, `OD-*`) are defined in [PROJECT_REQUIREMENTS.md](./PROJECT_REQUIREMENTS.md).
+> **Last reviewed**: 2026-12-19 (M7 completed — web app in §16, `ADR-023`..`ADR-025`). Requirement IDs (`FR-*`, `HC-*`, `IV-*`, `SP-*`, `NFR-*`, `AC-*`, `DR-*`, `OD-*`) are defined in [PROJECT_REQUIREMENTS.md](./PROJECT_REQUIREMENTS.md).
 
 ---
 
@@ -60,8 +60,8 @@ flowchart TB
 | **Optimizer** | `packages/optimizer` | Seeded PRNG, solver state, constructive + repair, simulated annealing, seat assignment, incremental re-optimizer, explanations, `PlanDiff`. | `domain`, `validator` | React, DOM, `@aws-sdk/*`, `persistence`, `backend` |
 | **Persistence** | `packages/persistence` | DynamoDB repositories implementing repository interfaces, key builders, batch writer, transactions. | `domain`, `@aws-sdk/client-dynamodb`, `@aws-sdk/lib-dynamodb` | React, `optimizer`, `backend`, API Gateway event types |
 | **Backend** | `packages/backend` | Use-case services, HTTP router/handlers, Step Functions task handlers, auth helpers. | `domain`, `validator`, `optimizer`, `persistence`, `@aws-sdk/client-sfn`, `@aws-sdk/client-lambda` | React, DOM |
-| **Frontend** | `apps/web` | React SPA, API client, dashboard, forms, import, CSV export. | `domain`, `validator`, React, Tailwind, `aws-amplify` (**`aws-amplify/auth` only**, for Cognito sign-in), icon library | `@aws-sdk/*` (direct), `persistence`, `backend`, `optimizer` |
-| **Infrastructure** | `infra/` | SAM template, state machine definition, deployment identity, build and test scripts for AWS; `amplify.yml` in M7. | SAM / CloudFormation / ASL; its scripts and tests may import all packages | application runtime code |
+| **Frontend** | `apps/web` | React SPA, API client, dashboard, forms, import, CSV export. | `domain`, `validator`, React, Tailwind, `aws-amplify` (**`aws-amplify/auth` only**, for Cognito sign-in), icon library, fonts | `@aws-sdk/*` (direct), `persistence`, `backend`, `optimizer`. Exceptions: `src/auth/cognito.js` may import `Amplify` from the root of `aws-amplify`, because the library can be configured only there; the tests use the local backend. |
+| **Infrastructure** | `infra/` | SAM template, state machine definition, deployment identity with the Amplify app, build, deployment and test scripts for AWS. | SAM / CloudFormation / ASL; its scripts and tests may import all packages | application runtime code |
 
 Boundaries are enforced with ESLint **flat config** (`eslint.config.js`) using per-directory `no-restricted-imports` rules, plus explicit `dependencies` (`"0.1.0"` workspace versions across `@shaadi/*` packages) in each workspace `package.json`.
 
@@ -79,7 +79,7 @@ Some code must never be deployed: tests, scripts, the local backend and the tabl
 
 | Deployed code must not import | Why |
 | :--- | :--- |
-| Packages of the root `devDependencies`: `vitest`, `fast-check`, `aws-sdk-client-mock`, `eslint`, `globals`, `esbuild`, `jsonata`, `yaml`, and the AWS clients that only the scripts in `infra/` need | They are for development. |
+| Packages of the root `devDependencies`: `vitest`, `fast-check`, `aws-sdk-client-mock`, `eslint`, `globals`, `esbuild`, `jsonata`, `yaml`, `vite`, Tailwind, Testing Library, `jsdom`, `playwright`, and the AWS clients that only the scripts in `infra/` need | They are for development. |
 | Folders `test/`, `scripts/`, `fixtures/` | Code for tests and development. |
 | `packages/backend/src/local/` | Its sign-in is not a real one, and its workflow ends with the process. The package does not export it either. |
 | `createInMemoryTable` (only in `packages/backend/src`) | The data would be lost. |
@@ -94,13 +94,11 @@ Some code must never be deployed: tests, scripts, the local backend and the tabl
 
 ## 3. Monorepo & Planned Folder Structure
 
-As of M6, the repository contains:
+As of M7, the repository contains:
 - root configuration;
 - all workspace package manifests (`@shaadi/domain`, `@shaadi/validator`, `@shaadi/optimizer`, `@shaadi/persistence`, `@shaadi/backend`, `@shaadi/web`);
-- `infra/`, complete except for `amplify.yml` (M7), and an `e2e/` placeholder;
-- the complete `packages/domain`, `packages/validator`, `packages/optimizer`, `packages/persistence` and `packages/backend` implementations and test suites.
-
-`apps/web` contains a placeholder `src/index.js`, to be filled in M7.
+- `infra/`, and an unused `e2e/` placeholder;
+- the complete `packages/domain`, `packages/validator`, `packages/optimizer`, `packages/persistence`, `packages/backend` and `apps/web` implementations and test suites.
 
 ```text
 shaadi-seating-solver/
@@ -241,41 +239,42 @@ shaadi-seating-solver/
 ├── apps/
 │   └── web/
 │       ├── package.json
+│       ├── .env.example            # public settings
 │       ├── index.html
-│       ├── vite.config.js
-│       ├── src/
-│       │   ├── main.jsx
-│       │   ├── App.jsx
-│       │   ├── api/                # fetch client (JSDoc-typed)
-│       │   ├── auth/               # aws-amplify/auth wrapper
-│       │   ├── hooks/              # job polling, filters, local validation preview
-│       │   ├── components/
-│       │   │   ├── layout/
-│       │   │   ├── floor/          # TableCard, SeatSlot, FloorGrid
-│       │   │   ├── guests/         # GuestSidebar, GuestForm, ImportDialog, RsvpBadge
-│       │   │   ├── relationships/
-│       │   │   ├── optimization/   # OptimizePanel, FeasibilityBanner, PlanDiffSummary
-│       │   │   ├── history/        # P1
-│       │   │   └── export/         # P1 CSV
-│       │   └── pages/              # Events, SeatingDashboard, GuestsAndFamilies,
-│       │                           # TablesAndZones, History (P1)
+│       ├── vite.config.js          # build, content security policy
+│       ├── public/                 # icon
+│       ├── src/                    # (§16)
+│       │   ├── main.jsx            # chooses the sign-in, starts the app
+│       │   ├── App.jsx             # routes
+│       │   ├── config.js           # settings of the build
+│       │   ├── index.css           # Tailwind theme: colors and fonts
+│       │   ├── api/                # client.js (requests, errors, retries), seatingApi.js (routes)
+│       │   ├── auth/               # Cognito, local sign-in for development, session
+│       │   ├── state/              # data and running job of the open event, confirmations
+│       │   ├── hooks/              # loading, actions, result of a plan
+│       │   ├── lib/                # pure functions: who sits where, filters, changes, polling, CSV, texts
+│       │   ├── components/         # ui, layout, events, guests, tables, floor, optimization, rsvp
+│       │   └── pages/              # one file per screen
 │       └── test/
-├── e2e/                            # Playwright end-to-end tests
+│           ├── app/                # the whole app on the local backend
+│           ├── helpers/
+│           └── unit/               # API client, Cognito, pure functions, build
+├── e2e/                            # unused placeholder; see infra/scripts/e2e-web.js
 └── infra/
     ├── template.yaml               # AWS SAM: DynamoDB, Cognito, HTTP API, Lambdas, state machine, roles
     ├── samconfig.toml              # stack, region, tags
     ├── bootstrap/
-    │   └── deployer.yaml           # deployment identity and permissions boundary (§11.4)
+    │   └── deployer.yaml           # deployment identity, permissions boundary (§11.4), Amplify app (§11.7)
     ├── statemachine/
     │   └── optimization-workflow.asl.json
     ├── scripts/                    # build-lambda, validate-policies, check-session, test-dynamodb-aws,
-    │   └── lib/                    # smoke-aws; bundling, template reader, identity check, measurements
+    │   │                           # smoke-aws, web-env, deploy-web, e2e-web, demo-event
+    │   └── lib/                    # bundling, template reader, identity check, stacks, users, measurements
     ├── test/                       # template, IAM, state machine, bundles, application on replaced services
-    ├── amplify.yml                 # M7
     └── dist/, .aws-sam/            # build output, not in Git
 ```
 
-Tailwind is configured through the Vite plugin/CSS entry of the Tailwind version chosen at scaffolding time (M2/M7); no `tailwind.config.js` is mandated.
+Tailwind 4 is configured in `src/index.css` through its Vite plugin; there is no `tailwind.config.js`. There is no `amplify.yml` either, because Amplify builds nothing (`ADR-023`).
 
 ---
 
@@ -1024,7 +1023,7 @@ Client preview via `validateAdjustment` → `POST /adjustments { ..., planVersio
 
 ### 10.4 Backend Performance with 400 Guests (measured in M5, local)
 
-`npm run measure:backend` plays the planner's workflow on the sample wedding, 20 rounds after 3 warm-up rounds, and checks every result. Environment: Node `v24.16.0`, Windows 11, Intel i5-1340P, nothing else running. Everything runs in one process with the table **in memory**, so the times are the computing time of the backend. They contain **no network, DynamoDB, Lambda or Step Functions**; those are measured in M6. The numbers of table requests do not depend on the computer.
+`npm run measure:backend` plays the planner's workflow on the sample wedding, 20 rounds after 3 warm-up rounds, and checks every result. Environment: Node `v24.16.0`, Windows 11, Intel i5-1340P, nothing else running. Everything runs in one process with the table **in memory**, so the times are the computing time of the backend. They contain **no network, DynamoDB, Lambda or Step Functions**; those are in §10.5. The numbers of table requests do not depend on the computer.
 
 | Operation | Median | p95 | Reads | Writes |
 | :--- | ---: | ---: | ---: | ---: |
@@ -1076,7 +1075,7 @@ Compared with §10.4, a job spends most of its time on the way between the servi
 
 ## 11. AWS Infrastructure Architecture (`infra/`)
 
-**Status (M6, 2026-12-19)**: everything in this section except Amplify is implemented in `infra/`, deployed and verified on AWS (§13.5). Region `ap-south-1`, stack `shaadi-seating-solver-dev`, stage `dev`.
+**Status (M6, 2026-12-19)**: everything in this section is implemented in `infra/` and deployed. The backend is verified in §13.5. Amplify Hosting followed in M7 and is verified too (§11.7). Region `ap-south-1`, stack `shaadi-seating-solver-dev`, stage `dev`.
 
 ### 11.1 Compute and Services
 
@@ -1092,11 +1091,11 @@ All names begin with `shaadi-seating-dev`. Tags: `Project: ShaadiSeatingSolver`,
 | `FinalizeJobFunction` | 512 MB, 30 s | *(M6: was 256 MB, 15 s)* With `activateOnSuccess` it validates the complete plan again. |
 | `MarkJobFailedFunction` | 256 MB, 30 s | *(M6: was 15 s)* Nothing else would end the job, so it gets more time. |
 | `CleanupEventFunction` (`P1`) | 512 MB, 300 s, async invoke | Bundle `cleanup`. Lambda repeats a failed run twice. |
-| **API Gateway** | HTTP API, stage `$default`, Cognito JWT authorizer on every route except `GET /api/v1/health`; CORS for `http://localhost:5173` and the address in the parameter `WebAppOrigin` (the Amplify domain in M7); at most 25 requests per second, burst 50 | One route per method (`/api/v1/{proxy+}`); the 46 routes are known only to the router (`ADR-021`). Differences to the local backend: API Gateway itself answers `401` as `{"message":"Unauthorized"}`, and a method that no route knows with `404`. |
+| **API Gateway** | HTTP API, stage `$default`, Cognito JWT authorizer on every route except `GET /api/v1/health`; CORS for `http://localhost:5173` and the address in the parameter `WebAppOrigin` (`https://main.d2q3x1flukypfm.amplifyapp.com` since M7); at most 25 requests per second, burst 50 | One route per method (`/api/v1/{proxy+}`); the 46 routes are known only to the router (`ADR-021`). Differences to the local backend: API Gateway itself answers `401` as `{"message":"Unauthorized"}`, and a method that no route knows with `404`. |
 | **Step Functions** | `OptimizationWorkflow`, **Standard** type | Execution name = `jobId` (duplicate starts fail with `ExecutionAlreadyExists` instead of running twice). |
 | **DynamoDB** | §5; deletion protection, PITR, `DeletionPolicy` and `UpdateReplacePolicy` `Retain` | No deployment can delete or replace the data. |
 | **Cognito** | User Pool (tier Lite) + public app client (no secret), email sign-in, passwords of at least 12 characters, access token 60 min; `Retain` and deletion protection | Sign-up by visitors is off (`AllowSelfSignUp`). The web app uses SRP. `ADMIN_USER_PASSWORD_AUTH` needs AWS credentials and serves the deployed smoke test. |
-| **Amplify Hosting** | Builds `apps/web` with `amplify.yml`; env vars `VITE_API_URL`, `VITE_USER_POOL_ID`, `VITE_USER_POOL_CLIENT_ID` from SAM outputs | Needs a hosted Git remote (`OD-06`). |
+| **Amplify Hosting** | App `shaadi-seating-dev-web`, branch `main`, files uploaded by `npm run web:deploy` | No Git connection, build or role (§11.7). Online at `https://main.d2q3x1flukypfm.amplifyapp.com`. |
 | **CloudWatch Logs** | 30-day retention, structured JSON | Four groups: API function, all workflow tasks together, cleanup, API access log (no names or tokens). |
 
 ### 11.2 Verified AWS Service Limits & Design Margins
@@ -1154,6 +1153,7 @@ In `template.yaml` these are five roles: `ApiFunctionRole`, `WorkflowTaskRole`, 
 | `…-deploy-stack` | The stacks `shaadi-seating-solver-dev` and `aws-sam-cli-managed-default` (without deleting them). The bucket of the SAM CLI, and in it only the objects under `shaadi-seating-solver-dev/`. The roles `shaadi-seating-solver-dev-*`: creating, changing and deleting them only with the boundary, with inline policies only, and passing them only to Lambda and Step Functions. |
 | `…-deploy-services` | Creating and changing the functions, state machine, log groups and table of this project by name, and its HTTP API and user pool by tag (below). Deleting the table or a user pool is denied. |
 | `…-test` | Creating, using and deleting tables `shaadi-contract-test-*`; reading the application table and executions; creating and deleting test users in the user pool with the project tag. |
+| `…-hosting` (M7) | Reading the Amplify app of this stack and uploading to its branch `main`; reading the outputs of this stack. No creating, changing or deleting of apps, branches or domains. |
 
 **Permissions boundary** `shaadi-seating-dev-boundary`: the most that any role of the application can do. The deployer may write roles, so without this limit it could give itself more permissions through one of them. It cannot change the boundary, its own policies or other users.
 
@@ -1180,7 +1180,7 @@ Without the second and third row, the deployer could put the tag on a resource o
 | `dynamodb:ListTables` | Finds test tables that were left over. It shows names only. |
 
 **Checks**
-- `infra/test/permissions.test.js` decides 52 requests of the deployer like IAM does: what a deployment needs is allowed, and resources of other projects, roles without the boundary and deleting data are refused. `infra/test/application.test.js` runs the 400-guest workflow with exactly the DynamoDB permissions of each role.
+- `infra/test/permissions.test.js` decides 62 requests of the deployer like IAM does: what a deployment needs is allowed, and resources of other projects, roles without the boundary and deleting data are refused. `infra/test/application.test.js` runs the 400-guest workflow with exactly the DynamoDB permissions of each role.
 - `infra/test/template.test.js` checks that the roles stay inside the boundary and that the deployer has no way to more permissions.
 - `npm run aws:validate-policies` sends every policy to IAM Access Analyzer. No error and no security warning (2026-12-19), apart from the known finding above.
 - Whether the permissions are **sufficient** shows only the deployment. They are, since `apigateway:TagResource` was added: the stack was created completely on 2026-12-19, the API was changed, and both tests in AWS ran with this identity. Changing other resources later may still need something that has not been tried.
@@ -1195,9 +1195,10 @@ Without the second and third row, the deployer could put the tag on a resource o
 | Local handler testing | `npm test`, `npm run smoke:backend` | `sam local` needs Docker, which this project does not use. |
 | Run/inspect a workflow execution | **AWS CLI** `aws stepfunctions start-execution` / `describe-execution`; **Console** for the visual execution graph | Console graph is useful for the demo video. |
 | Logs | `sam logs --tail` or **Console** (CloudWatch) | |
-| Create demo user | **AWS CLI** `aws cognito-idp admin-create-user` or app sign-up | |
-| Amplify Hosting app + Git connection + env vars | **Console** (Amplify) | Needs a hosted Git remote and repository authorization. Build settings come from `infra/amplify.yml`. |
-| Teardown | **Account owner**: `sam delete` in `infra/`; Amplify app deleted in **Console** | The table and the user pool stay. Delete them by hand, after switching off their deletion protection, only if their data is not needed any more. |
+| Demo planner and demo wedding | `npm run demo:seed` | Other users: `aws cognito-idp admin-create-user`. |
+| Amplify app and branch | **Account owner**, with the identity stack | §11.7 |
+| Build and upload the web app | `npm run web:deploy` | With the deployment identity. |
+| Teardown | **Account owner**: `sam delete` in `infra/`; the Amplify app goes with the identity stack | The table and the user pool stay. Delete them by hand, after switching off their deletion protection, only if their data is not needed any more. |
 
 ### 11.6 Resources and Cost
 
@@ -1211,10 +1212,25 @@ Every service is paid by use; there is no EC2, NAT gateway, VPC or provisioned c
 | 7 functions | API, workflow, cleanup | Requests and computing time by memory | — |
 | `OptimizationWorkflow` | Jobs | State transitions: 6 states for a job that succeeds | History, 90 days |
 | 4 log groups | Logs | Written and stored volume | 30 days |
+| `WebApp` in the identity stack | Hosting of the web app | Stored files and data sent to browsers; no build minutes | The uploaded files |
 | Bucket `aws-sam-cli-managed-default-*` | Uploads of the SAM CLI | Storage | Old bundles; may be emptied |
 | Table `shaadi-contract-test-*` | Only during `npm run test:dynamodb-aws` | Requests | Temporary, deleted by the script |
 
 **Bounds**: the request limit of the API, the time limits of the functions, and the concurrency limit of the account (10 for the new account, read on 2026-12-18). The functions reserve no concurrency, because this would take it from the others; the workflow repeats calls that were throttled. An AWS Budget with an alarm is recommended and is set up by the account owner.
+
+### 11.7 Amplify Hosting (`ADR-023`)
+
+**Status (2026-12-19): online at `https://main.d2q3x1flukypfm.amplifyapp.com`.** The account owner created the app with the identity stack, and the deployment identity uploads the files. `npm run web:deploy` and the browser test (§13.6) pass on this site.
+
+| Part | Where |
+| :--- | :--- |
+| App `shaadi-seating-dev-web`, branch `main`, rewrite rule, security headers | `infra/bootstrap/deployer.yaml`, because creating an app cannot be limited to one app. So the deployer does not need that permission. |
+| Address | `https://main.<app-id>.amplifyapp.com`, output `WebAppUrl`. HTTPS comes from Amplify. |
+| Single-page app | One rewrite rule: source `</^[^.]+$/>`, target `/index.html`, status `200`. Every address without a dot gets the page of the app, so opening or reloading `/events/…` works. A missing file gets `404`. |
+| Headers | `Strict-Transport-Security`, `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy` |
+| Upload | `infra/scripts/deploy-web.js`: builds with the outputs of the application stack, sends each file to the address that Amplify gives for it, starts the deployment and waits for its end. Then it checks the page, a path inside the app, the headers, and whether the API accepts the site. |
+
+**Why not the status `404-200`?** The first version of the rule used it, with the source `/<*>`. Amplify then answered `/events/…/seating` with a redirect to the same address with a slash at the end, and after that with the right page, but the status `404`. The present rule is the one of the AWS CDK library for single-page apps. The account owner applied it on 2026-12-19, as an update of the existing app. On the hosted site, nine addresses answer `200` without a redirect, when opened and when reloaded.
 
 ---
 
@@ -1226,6 +1242,7 @@ Every service is paid by use; there is no EC2, NAT gateway, VPC or provisioned c
 - **Least-privilege IAM** (§11.4); no wildcard resources except where a service requires it. The deployment identity cannot extend its own permissions.
 - **No long-lived credentials**: AWS access is by `aws login` (temporary) and execution roles. The scripts refuse the root user and print neither account ID nor user name.
 - **Internal routes**: the workflow tasks and the cleanup are functions without a public address. Only the state machine and `ApiFunction` may call them.
+- **Browser** (M7): sign-in with SRP, so the password does not leave the browser. The access token (60 minutes) and the refresh token (7 days) are in the local storage, where scripts of the page could read them. Therefore the built page has a strict content security policy: only its own scripts run, and data goes only to the API and to Cognito. React escapes all texts; the CSV export disarms cells that a spreadsheet would run as a formula. Signing out revokes the refresh token and empties the storage.
 - **Data protection**: TLS in transit; DynamoDB encryption at rest; no secrets in the repo (Cognito pool/client IDs are public configuration). Guest names and dietary notes are personal data: logs and history entries contain IDs, never names or notes. The logger drops fields that are not on its list (tested with the sample wedding).
 
 ---
@@ -1234,9 +1251,9 @@ Every service is paid by use; there is no EC2, NAT gateway, VPC or provisioned c
 
 > **Verification policy**: tests are reported as passing only after they have actually been executed against implemented code.
 >
-> As of M6, Layers 1–7, 9–11 and the local part of 13 are implemented and passing (`71` files, `1112` tests: domain `47`, validator `54`, optimizer `158`, persistence `375`, backend `371`, infra `107`). Layer 10 also passes against DynamoDB in AWS (§13.4). The deployed part of Layer 13 passes too (§13.5). Layer 8 was run locally with `npm run bench:optimizer`. Layers 12 and 14 remain planned for M7 and M8.
+> As of M7, Layers 1–7, 9–12 and the local part of 13 are implemented and passing (`78` files, `1217` tests: domain `47`, validator `54`, optimizer `158`, persistence `375`, backend `372`, infra `126`, web `85`). Layer 10 also passes against DynamoDB in AWS (§13.4). The deployed part of Layer 13 passes too (§13.5). Layer 8 was run locally with `npm run bench:optimizer`. Layer 14 passes with the backend in AWS, with the app on this computer and on the hosted site (§13.6).
 
-Installed: ESLint 10 (`eslint`, `@eslint/js`, `globals`), Vitest 5 (`vitest`), `fast-check` (`^5.0.1`), `aws-sdk-client-mock` (`^4.1.0`, M5), `jsonata` and `yaml` (M6, to run the state machine and read the template). Planned: React Testing Library + jsdom (M7), Playwright (M8).
+Installed: ESLint 10 (`eslint`, `@eslint/js`, `globals`), Vitest 5 (`vitest`), `fast-check` (`^5.0.1`), `aws-sdk-client-mock` (`^4.1.0`, M5), `jsonata` and `yaml` (M6, to run the state machine and read the template), React Testing Library with jsdom and Playwright (M7).
 
 **Always `await fc.assert(...)`** in an `async` test: in `fast-check` 5 it returns a promise, even for synchronous properties. Without the `await`, a failing property becomes an unhandled rejection: the run still exits with code `1`, but the test itself is listed as passed. ESLint enforces the `await` in every JavaScript file, also for `fc.sample` and `fc.statistics`. It recognises the calls by the name `fc`, so it also requires the import form `import * as fc from 'fast-check'`.
 
@@ -1266,9 +1283,9 @@ Optimizer test files (M4):
 | 9 | **Incremental RSVP** | Vitest | `AC-06` scenario; locked-invalid cases; newly confirmed wheelchair+warm guest requiring repair; surge above capacity → `INFEASIBLE`; churn metric correctness. | M4 |
 | 10 | **DynamoDB repository** | Vitest, fast-check, `aws-sdk-client-mock`; the actual DynamoDB service in M6 (§13.4) | One contract for the table port and all repositories, run on the in-memory table and on the DynamoDB adapter (real SDK client, fake HTTP endpoint): conditions, `409` mapping, transactions (all or nothing, ≤ 100 actions, no duplicate items), pages, snapshot consistency, staged plans (`STAGING → DRAFT → ACTIVE`, `ABANDONED` never activatable), import resume, purge. Property-based: both adapters answer random sequences of operations alike. Unit: the exact SDK requests, batch writer chunking, `UnprocessedItems` retry and backoff with an injected clock, failure reporting. | M5, M6 |
 | 11 | **Backend integration** | Vitest, fast-check (in-memory table, in-process workflow) | Every route with `401`, `403` and `404`; validation errors (`400`/`422`) that write nothing; batch RSVP atomicity (`AC-07`); import idempotency and resume (`AC-10`); activation checks (`AC-09`); tasks: repetition, outcome mapping, payload size (`AC-11`), failures during staging (`AC-08`). **Fault injection**: each single database call of an operation fails in turn, once before and once after it took effect; the result is always complete or unchanged, and never a false success. The planner's workflow from an empty event to a manual adjustment, also on the DynamoDB adapter. The 400-guest wedding. Property-based: random sequences of requests keep the event consistent. Local server over HTTP. | M5 |
-| 12 | **Frontend component** | Vitest + RTL | Table card occupancy/zone/wheelchair badges (icon + text), filters, feasibility banner per outcome status, job polling states, import dialog errors, diff summary; accessibility queries by role/label. | M7 |
+| 12 | **Frontend component** | Vitest + RTL, jsdom | The whole app, rendered against the real backend code in one process; only the network and Cognito are replaced. Sign-in, new password, end of a session, overview, search and filters, adding guests and tables, importing files, optimization with polling, an impossible event, a lost connection, late RSVPs with `PlanDiff`, an edit conflict, outdated plans, locks, refused moves, history. Unit: API client (every error status, retries, renewed token), Cognito errors, pure functions, content security policy. Elements are found by role and label. | M7 |
 | 13 | **AWS integration** | Local: Vitest (`infra/test`), SAM CLI, IAM Access Analyzer. Deployed: `npm run smoke:aws` | Local: template rules (data protection, routes, roles, boundary, retention, tags), the state machine against the local runner, the bundles as Lambda loads them, the whole application on replaced services, the identity check. Deployed: `sam validate --lint`; authenticated CRUD; import sample wedding; run optimization end-to-end through Step Functions; verify terminal status, DynamoDB items, CloudWatch logs; deliberately infeasible event → `INFEASIBLE`; measure deployed timings. | M6 |
-| 14 | **End-to-end** | Playwright | Sign in → create event → load sample wedding → optimize → dashboard shows 400 seated → confirm a late family → incremental re-optimize → activate → verify diff. This flow is also the demo-video script (`DR-03`). | M8 |
+| 14 | **End-to-end** | Playwright with Chrome (`npm run e2e:web`) | Sign in → create event → load sample wedding → optimize → dashboard shows 400 seated → confirm a late family → incremental re-optimize → activate → verify diff (§13.6). This flow is also the demo-video script (`DR-03`). | M7 |
 
 ### 13.1 Debugging Protocol
 
@@ -1316,7 +1333,7 @@ The seating depends on the entity IDs, because the optimizer sorts its input by 
 
 ### 13.5 Deployed Smoke Test
 
-**Status: passed** on 2026-12-19: 36 steps in the first run, 58 steps with `-- --rounds=10`. `npm run smoke:aws` (`infra/scripts/smoke-aws.js`) reads the outputs of the stack and needs nothing else.
+**Status: passed** on 2026-12-19: 36 steps in the first run and 58 steps with `-- --rounds=10` (M6), 37 steps in M7. `npm run smoke:aws` (`infra/scripts/smoke-aws.js`) reads the outputs of the stack and needs nothing else.
 
 - **Sign-in**: creates two temporary Cognito users without sending mail; requests without a token or with a changed one must fail; CORS, for preflights and for real answers.
 - **API**: the checks of §13.3, with a new event and with the sample wedding, which here is imported, optimized and activated through the API.
@@ -1325,6 +1342,16 @@ The seating depends on the entity IDs, because the optimizer sorts its input by 
 - **Rounds** (only with `-- --rounds=N`): repeats the 400-guest workflow N times and then starts four jobs at once (§10.5).
 - **Measurements**: API times as seen from this computer, execution and state times, solver time, and the durations, cold starts and memory that Lambda reports. The last results are in §10.5.
 - **End**: deletes its events, waits until their records are gone, and deletes its users, also after a failure.
+
+### 13.6 Browser Test
+
+**Status (2026-12-19): passed, 24 of 24 steps**, on the hosted site `https://main.d2q3x1flukypfm.amplifyapp.com` with the deployed backend. The same test also passes with the production build on `http://localhost:5173`. `npm run e2e:web` (`infra/scripts/e2e-web.js`) replaces nothing: it uses Chrome, Cognito, API Gateway, Step Functions and DynamoDB.
+
+- **Sign-in**: a wrong password, replacing the temporary password, the requested address after signing in, a reload with a stored session.
+- **Event**: creates an event, loads the sample wedding, and compares the overview, guests and tables with the API.
+- **Optimization**: the feasibility check, a `FULL` job and an `INCREMENTAL` job. Each must be a successful execution in Step Functions, and the app must not ask for it more often than every 500 ms. Every seat in the stored plan is checked, and the drawings must show the same number of guests.
+- **Late family**: 4 pending guests confirm together. The app must call the plan outdated. The script compares the tables of all guests by itself and expects the same numbers on the screen: in seven complete runs, 399 or 400 of 400 guests kept their table.
+- **End**: every screen fits on a phone (390 pixels), no tokens are left after signing out, the browser reported no errors, and the API refused nothing unexpected. The temporary user and event are deleted, also after a failure.
 
 ---
 
@@ -1386,6 +1413,19 @@ The seating depends on the entity IDs, because the optimizer sorts its input by 
     - **Why**: nothing can limit the root user. A deployer that can write roles is an administrator in disguise, unless every role it creates has a boundary it cannot change. With administrator permissions, a mistake in a script could reach things outside this project.
     - **Trade-off**: one manual setup, and a new service in the template may need a new permission there first.
     - **Audit (2026-12-19)**: the HTTP API and the user pool are limited by tag and by CloudFormation instead of being open for the whole region (§11.4).
+23. **ADR-023 — Amplify Hosting without Git, with the app in the identity stack** *(M7)*.
+    - **Decision**: the account owner's identity stack creates the Amplify app and its branch. The deployer uploads finished builds with `CreateDeployment` and `StartDeployment`.
+    - **Why**: the project has no hosted Git remote, and connecting one would give an outside service access. `amplify:CreateApp` cannot be limited to one app, so a deployer with this permission could create any number of them. Uploading can be limited to one app and one branch.
+    - **Trade-off**: no build on every commit. The owner has to update the identity stack once before the first upload.
+24. **ADR-024 — Own sign-in page with SRP, tokens in the local storage** *(M7)*.
+    - **Decision**: the sign-in page belongs to the app and uses `aws-amplify/auth` with `USER_SRP_AUTH`. The tokens stay in the local storage. Only `auth/cognito.js` may import `aws-amplify`.
+    - **Why**: no callback addresses, no further Cognito domain and no change of the backend. A reload keeps the session. Other storage in the browser would not protect much more, because a script in the page could use the tokens anyway; the content security policy is what keeps such scripts out (§12).
+    - **Trade-off**: no sign-up and no "forgot password" page. The pool has no self-service sign-up, so planners are created by the administrator.
+25. **ADR-025 — The web app displays, the backend decides** *(M7)*.
+    - **Decision**: React with a few own hooks and one shared data provider for each event, without a state or data-fetching library. Whether a plan is valid, outdated or possible is always an answer of the API. The only rule check in the browser is the preview of a manual move.
+    - **Tests**: the component tests render the whole app against the real backend code (`createApi`, in-memory table) in one process. Only `fetch` and Cognito are replaced.
+    - **Why**: mocked answers would only repeat what the author of a test believes about the API. With the real code, a changed field breaks a test.
+    - **Trade-off**: the web tests import a test helper of `packages/backend`. ESLint allows this for `apps/web/test` only, never for the app.
 
 ---
 
@@ -1399,9 +1439,66 @@ The seating depends on the entity IDs, because the optimizer sorts its input by 
 | **M4** | Optimizer | PRNG, state, constructive + repair, annealing (relocate/swap/family-block), seat assigner, re-optimizer, diff, explanations + determinism tests + 400-guest benchmark | **Completed** (2026-12-18; local benchmark, times on Lambda in §10.5) |
 | **M5** | Persistence & backend | Repositories, batch writer, transactions, staged plans, import, services, HTTP router, Step Functions task handlers, local backend, smoke test, 400-guest measurement + tests | **Completed** (2026-12-18; verified on AWS in M6) |
 | **M6** | AWS infrastructure | Lambda entry points that connect `createApi`, `createWorkflowTasks` and `createEventCleanup` with AWS; `template.yaml`, ASL definition, Cognito, IAM, deployment identity; verification of the DynamoDB adapter on a temporary development table (§13.4); dev deployment; AWS integration tests. Amplify (`amplify.yml`) moved to M7, where there is something to host | **Completed** (2026-12-19): deployed to `ap-south-1`; DynamoDB adapter, API and 400-guest workflow verified on AWS and measured |
-| **M7** | Frontend | Auth, events, guests/families, tables/zones, import + sample wedding, dashboard, optimize/re-optimize, batch RSVP, activation, diff summary + component tests | Not Started |
-| **M8** | Integration & submission | E2E test, P1 items as time allows, writeup (`DR-02`), demo video (`DR-03`), public repo (`DR-01`) | Not Started |
+| **M7** | Frontend | Auth, events, guests/families, tables/zones, import + sample wedding, dashboard, optimize/re-optimize, batch RSVP, activation, diff summary + component tests; also manual moves and locks, history, explanations, CSV export and the browser test; Amplify Hosting | **Completed** (2026-12-19): online at `https://main.d2q3x1flukypfm.amplifyapp.com`; the workflow of a planner is verified in Chrome on the hosted site with the deployed backend (§13.6) |
+| **M8** | Integration & submission | P1 items as time allows, writeup (`DR-02`), demo video (`DR-03`), public repo (`DR-01`) | Not Started |
 
 ### 15.1 Hackathon Delivery Plan
 
 The submission form closes at **midnight IST, 20 Dec 2026** (`OD-08`). The critical path is M2 → M3 → M4 (pure core, testable without AWS) in parallel with M6 scaffolding, then M5 → M7 → M8. If time runs short, cut in this order and never cut `P0`: `P2` items → event deletion → CSV import parsing → visual diff view → history → explanations UI → CSV export → manual adjustments/locking. The writeup and demo video (`DR-02`, `DR-03`) must be reserved time on the final day.
+
+---
+
+## 16. Web App (`apps/web`)
+
+**Status (2026-12-19)**: finished for `P0`; verified in Chrome against the deployed backend from `localhost` and from `https://main.d2q3x1flukypfm.amplifyapp.com` (§13.6). How to start it is in [PROJECT_CONTEXT.md §7](./PROJECT_CONTEXT.md#web-app).
+
+### 16.1 Structure
+
+React 19, Vite, Tailwind CSS 4, React Router, JavaScript ESM. The app uses `@shaadi/domain` (names, limits) and `@shaadi/validator` (preview of a move), never the optimizer.
+
+| Folder in `apps/web/src` | Content |
+| :--- | :--- |
+| `api/` | `client.js`: the only place with `fetch`. `seatingApi.js`: one function for each API route in use. |
+| `auth/` | `cognito.js` (the only import of `aws-amplify`), `localAuth.js` (local backend, never in a production build), `AuthContext.jsx` |
+| `state/` | `EventData.jsx`: the data of one event, shared by its screens, and the job that is running. `Notices.jsx`: short messages. |
+| `lib/` | Functions without React: view of the seats, drawing of a table, labels, polling, CSV, import files, error texts |
+| `components/`, `pages/` | Building blocks and screens |
+
+### 16.2 Screens
+
+| Address | Screen | Content |
+| :--- | :--- | :--- |
+| `/login` | Sign-in | Email and password; replacing a temporary password |
+| `/events` | Events | List and creation of weddings |
+| `/events/:id` | Overview | Guests, seats, plan status and score, next useful step; import of a file or of the sample wedding |
+| `…/guests` | Guests | Search and filters; adding, changing and deleting guests and families; friends and conflicts |
+| `…/tables` | Tables | Zone, seats, wheelchair seats, occupancy; adding, changing, deleting |
+| `…/seating` | Seating plan | A drawing of every table with its guests, search, filters, reasons for a seat; move, swap and lock; CSV export |
+| `…/optimize` | Optimize | Feasibility check, `FULL` or `INCREMENTAL` job, its state, the result |
+| `…/rsvp` | Late RSVPs | Changing the answers of a family together, then re-optimizing |
+| `…/plans/:planId` | Plan | Validation, score and differences to the previous plan; activation |
+| `…/history` | History | Plans and changes |
+
+### 16.3 Requests and Sign-In
+
+1. The app signs in directly at Cognito with SRP. The API gets the access token as a bearer token.
+2. After a `401`, the client renews the token once and repeats the request. If that fails too, the app shows the sign-in page with a reason, and returns to the same address afterwards.
+3. `429` is repeated up to twice. Reading is also repeated after `502`, `503`, `504` or a lost connection. Writing is not, because the first attempt may have been successful.
+4. `409` means that somebody else was faster: the app loads the current data and keeps what the user has entered or chosen. `422` shows the reasons of the backend.
+5. A running job is read every 1.5 seconds until it has ended, also after a reload and on every screen of the event. The app shows the state that the backend reports and the time that has passed, never a percentage.
+
+### 16.4 What the Backend Decides
+
+- "Valid" comes from `POST /plans/:planId/validate`, which checks the plan against the current data. "Outdated" comes from `isStale`.
+- The first plan of an event is activated by the job (`activateOnSuccess`). Every later plan stays a draft until the planner accepts it. The planner can choose otherwise before starting.
+- An outdated but valid plan needs a second confirmation (`acceptStale`, `ADR-018`). An invalid one cannot be activated.
+- The differences after a re-optimization are the stored `PlanDiff`.
+- A manual move is previewed with `validateAdjustment`. The preview does not block the button; the API has the last word.
+
+### 16.5 Limitations
+
+- No screens for deleting an event (the API can), signing up or resetting a password.
+- Only JSON files can be imported. CSV files cannot (`P1`).
+- The tables are in a list of drawings, not on a map of the room (`P2`).
+- Changes by other people appear after a reload, or when a conflict shows them.
+- No formal accessibility audit. Tested: use of labels and roles, one phone width. Browser tests run in Chrome only.

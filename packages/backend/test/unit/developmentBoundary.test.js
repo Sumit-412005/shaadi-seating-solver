@@ -19,7 +19,7 @@ async function brokenRules(file, code) {
 }
 
 const DEPLOYED = ['packages/domain/src', 'packages/validator/src', 'packages/optimizer/src', 'packages/persistence/src', 'packages/backend/src', 'packages/backend/src/services', 'packages/backend/src/handlers/http/routes', 'apps/web/src'];
-const DEVELOPMENT_IMPORTS = ['vitest', 'vitest/config', 'fast-check', 'aws-sdk-client-mock', 'eslint', '@eslint/js', 'globals', 'esbuild', 'jsonata', 'yaml', './local/localBackend.js', '../local/httpEvent.js', '../../src/local/localServer.js', '../test/helpers/backend.js', '../../test/fixtures/data.js', '../scripts/dev-server.js'];
+const DEVELOPMENT_IMPORTS = ['vitest', 'vitest/config', 'fast-check', 'aws-sdk-client-mock', 'eslint', '@eslint/js', 'globals', 'esbuild', 'jsonata', 'yaml', 'vite', '@vitejs/plugin-react', 'tailwindcss', '@testing-library/user-event', 'jsdom', 'playwright', './local/localBackend.js', '../local/httpEvent.js', '../../src/local/localServer.js', '../test/helpers/backend.js', '../../test/fixtures/data.js', '../scripts/dev-server.js'];
 
 describe('deployed code', () => {
   test.each(DEPLOYED)('%s must not import development code', async (folder) => {
@@ -32,7 +32,7 @@ describe('deployed code', () => {
 
   /** These clients are for the scripts in `infra`. The packages above may not use any AWS client, so only these two need the rule. */
   test.each(['packages/persistence/src', 'packages/backend/src/aws'])('%s must not import the AWS clients of the scripts', async (folder) => {
-    for (const source of ['accessanalyzer', 'cloudformation', 'cloudwatch-logs', 'cognito-identity-provider', 'sts'].map((name) => `@aws-sdk/client-${name}`)) {
+    for (const source of ['accessanalyzer', 'amplify', 'cloudformation', 'cloudwatch-logs', 'cognito-identity-provider', 'sts'].map((name) => `@aws-sdk/client-${name}`)) {
       expect(await brokenRules(`${folder}/example.js`, `import '${source}';`), source).toEqual(['no-restricted-imports']);
       expect(await brokenRules(`${folder}/example.js`, `await import('${source}');`), source).toEqual(['no-restricted-syntax']);
     }
@@ -68,6 +68,13 @@ describe('deployed code', () => {
   ])('%s still has the boundary of its module', async (file, sources) => {
     for (const source of sources) expect(await brokenRules(file, `import '${source}';`), source).toEqual(['no-restricted-imports']);
   });
+});
+
+test('only the sign-in file may import from the root of aws-amplify, and only the configuration', async () => {
+  expect(await brokenRules('apps/web/src/auth/cognito.js', "import { Amplify } from 'aws-amplify';")).toEqual([]);
+  expect(await brokenRules('apps/web/src/auth/cognito.js', "import { Amplify, Hub } from 'aws-amplify';")).toEqual(['no-restricted-imports']);
+  expect(await brokenRules('apps/web/src/auth/cognito.js', "import { post } from 'aws-amplify/api';")).toEqual(['no-restricted-imports']);
+  expect(await brokenRules('apps/web/src/example.js', "import { Amplify } from 'aws-amplify';")).toEqual(['no-restricted-imports']);
 });
 
 test.each(['packages/backend/src/local/example.js', 'packages/backend/scripts/example.js', 'packages/backend/test/example.test.js', 'packages/persistence/test/example.test.js', 'packages/optimizer/test/example.test.js', 'packages/validator/scripts/example.js'])('%s may use development code', async (file) => {

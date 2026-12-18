@@ -1,4 +1,5 @@
 import js from '@eslint/js';
+import reactHooks from 'eslint-plugin-react-hooks';
 import globals from 'globals';
 
 const REACT_AND_VITE_IMPORTS = ['react', 'react-dom', 'react/*', 'react-dom/*', 'vite'];
@@ -6,7 +7,7 @@ const AWS_SDK_IMPORTS = ['@aws-sdk/*'];
 const AMPLIFY_ALL_IMPORTS = ['aws-amplify', 'aws-amplify/*'];
 
 /** Packages of the root `devDependencies`. Code that is deployed must not need them, because they are not deployed. */
-const DEV_DEPENDENCIES = ['vitest', 'vitest/*', '@vitest/*', 'fast-check', 'aws-sdk-client-mock', 'eslint', 'eslint/*', '@eslint/*', 'globals', 'esbuild', 'jsonata', 'yaml', '@aws-sdk/client-accessanalyzer', '@aws-sdk/client-cloudformation', '@aws-sdk/client-cloudwatch-logs', '@aws-sdk/client-cognito-identity-provider', '@aws-sdk/client-sts'];
+const DEV_DEPENDENCIES = ['vitest', 'vitest/*', '@vitest/*', 'fast-check', 'aws-sdk-client-mock', 'eslint', 'eslint/*', '@eslint/*', 'globals', 'esbuild', 'jsonata', 'yaml', '@vitejs/*', 'tailwindcss', '@tailwindcss/*', '@testing-library/*', 'jsdom', 'playwright', 'eslint-plugin-react-hooks', '@aws-sdk/client-accessanalyzer', '@aws-sdk/client-amplify', '@aws-sdk/client-cloudformation', '@aws-sdk/client-cloudwatch-logs', '@aws-sdk/client-cognito-identity-provider', '@aws-sdk/client-sts'];
 
 /** Folders with code for tests and development. */
 const DEV_FOLDERS = ['**/test/**', '**/scripts/**', '**/local/**', '**/fixtures/**'];
@@ -137,12 +138,18 @@ const WEB_BOUNDARY = {
   ],
 };
 
+/** Amplify can be configured only through its root. So the sign-in file may import this one name, and no other file may. */
+const WEB_SIGN_IN_BOUNDARY = { ...WEB_BOUNDARY, paths: [{ name: 'aws-amplify', allowImportNames: ['Amplify'], message: 'Take only `Amplify` from the root of aws-amplify.' }] };
+
+/** The boundaries of the other packages contain this already. */
+const NO_VITE = { group: ['vite'], message: NO_DEVELOPMENT_CODE.message };
+
 /** The table in memory is for tests and the local backend. In AWS, the data must reach DynamoDB. */
 const NO_IN_MEMORY_TABLE = { group: ['@shaadi/persistence'], importNames: ['createInMemoryTable'], message: 'Deployed code must not keep its data in memory.' };
 
 /** The same ban for `import()`, which `no-restricted-imports` does not check. */
 const NO_DYNAMIC_DEVELOPMENT_CODE = {
-  selector: 'ImportExpression[source.value=/^(vitest|fast-check|aws-sdk-client-mock|eslint|globals|esbuild|jsonata|yaml|@vitest|@eslint|@aws-sdk\\u002Fclient-(accessanalyzer|cloudformation|cloudwatch-logs|cognito-identity-provider|sts))(\\u002F|$)|(^|\\u002F)(test|scripts|local|fixtures)\\u002F/]',
+  selector: 'ImportExpression[source.value=/^(vitest|fast-check|aws-sdk-client-mock|eslint|globals|esbuild|jsonata|yaml|vite|tailwindcss|jsdom|playwright|eslint-plugin-react-hooks|@vitest|@vitejs|@tailwindcss|@testing-library|@eslint|@aws-sdk\\u002Fclient-(accessanalyzer|amplify|cloudformation|cloudwatch-logs|cognito-identity-provider|sts))(\\u002F|$)|(^|\\u002F)(test|scripts|local|fixtures)\\u002F/]',
   message: NO_DEVELOPMENT_CODE.message,
 };
 
@@ -230,20 +237,31 @@ export default [
   },
   {
     files: ['apps/web/**/*.{js,jsx}'],
+    plugins: { 'react-hooks': reactHooks },
     languageOptions: {
+      parserOptions: { ecmaFeatures: { jsx: true } },
       globals: {
         ...globals.es2024,
         ...globals.browser,
       },
     },
     rules: {
+      'react-hooks/rules-of-hooks': 'error',
+      'react-hooks/exhaustive-deps': 'error',
       'no-restricted-imports': ['error', WEB_BOUNDARY],
     },
+  },
+  {
+    // The tests run the app against the real backend code, in one process.
+    files: ['apps/web/test/**/*.{js,jsx}'],
+    languageOptions: { globals: globals.node },
+    rules: { 'no-restricted-imports': 'off' },
   },
   deployedCode(['packages/domain/src/**/*.js'], { patterns: [DOMAIN_BOUNDARY] }),
   deployedCode(['packages/validator/src/**/*.js'], { patterns: [VALIDATOR_BOUNDARY] }),
   deployedCode(['packages/optimizer/src/**/*.js'], { patterns: [OPTIMIZER_BOUNDARY] }),
   deployedCode(['packages/persistence/src/**/*.js'], { patterns: [PERSISTENCE_BOUNDARY] }),
   deployedCode(['packages/backend/src/**/*.js'], { patterns: [BACKEND_BOUNDARY] }, NO_IN_MEMORY_TABLE),
-  deployedCode(['apps/web/src/**/*.{js,jsx}'], WEB_BOUNDARY),
+  deployedCode(['apps/web/src/**/*.{js,jsx}'], WEB_BOUNDARY, NO_VITE),
+  deployedCode(['apps/web/src/auth/cognito.js'], WEB_SIGN_IN_BOUNDARY, NO_VITE),
 ];

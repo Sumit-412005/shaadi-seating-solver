@@ -22,7 +22,7 @@ Completed Milestone 1 by designing the complete system architecture for **Shaadi
 4. [DEVELOPMENT_LOG.md](./DEVELOPMENT_LOG.md) — Initialized chronological engineering log with this entry.
 
 ### Commands Executed
-- `Get-ChildItem -Force -Path "<project root>"` — Confirmed empty workspace prior to creating documentation, and verified post-creation that only the four `.md` files exist in the project root.
+- `Get-ChildItem -Force -Path .` — Confirmed empty workspace prior to creating documentation, and verified post-creation that only the four `.md` files exist in the project root.
 
 ### Tests Performed
 - **None executed.** Task 1 is strictly architecture and documentation; no source code or test suites exist yet.
@@ -180,7 +180,7 @@ Completed Milestone 2 by scaffolding the npm workspaces monorepo, configuring ES
   - [packages/optimizer/package.json](./packages/optimizer/package.json), [packages/optimizer/src/index.js](./packages/optimizer/src/index.js) (`@shaadi/optimizer`, placeholder for M4)
   - [packages/persistence/package.json](./packages/persistence/package.json), [packages/persistence/src/index.js](./packages/persistence/src/index.js) (`@shaadi/persistence`, placeholder for M5)
   - [packages/backend/package.json](./packages/backend/package.json), [packages/backend/src/index.js](./packages/backend/src/index.js) (`@shaadi/backend`, placeholder for M5)
-  - [apps/web/package.json](./apps/web/package.json), [apps/web/src/index.js](./apps/web/src/index.js) (`@shaadi/web`, placeholder for M7)
+  - [apps/web/package.json](./apps/web/package.json), `apps/web/src/index.js` (`@shaadi/web`, placeholder for M7; replaced in M7 by [apps/web/src/main.jsx](./apps/web/src/main.jsx))
   - [infra/.gitkeep](./infra/.gitkeep), [e2e/.gitkeep](./e2e/.gitkeep)
 - **`packages/domain/src/`**:
   - [enums.js](./packages/domain/src/enums.js) — deep-frozen enums, constraint/preference/violation/feasibility/explanation constants, `DOMAIN_LIMITS`, `DEFAULT_WEIGHTS`, `DEFAULT_OPTIMIZER_BUDGET`, `SAFETY_TIMEOUT_MS`, `ENUM_VALUE_SETS`.
@@ -1128,3 +1128,147 @@ Four `FULL` jobs at once: `1881 ms` median and `3308 ms` maximum from the reques
 
 ### Next Step
 The project owner reviews and approves the commit of M6. Then M7 (frontend): deploy with `WebAppOrigin` set to the Amplify address.
+
+---
+
+## 2026-12-19 — M7: Web App Finished and Verified Against AWS, Hosting Prepared
+
+### Summary
+The web app is finished for `P0` and works in Chrome with the deployed backend: sign-in at Cognito, the 400-guest wedding, optimization in Step Functions, a late family, re-optimization and activation. **M7 is not complete**: the app is not online. The Amplify app has to be created by the account owner's identity stack, and the deployment identity cannot update that stack itself. Nothing was committed or pushed, and M8 was not started.
+
+| Level | Status |
+| :--- | :--- |
+| Verified in the browser with AWS | The production build on `http://localhost:5173`: 24 of 24 steps |
+| Verified locally | 85 tests of the web app with the real backend code |
+| Prepared, never run | Amplify app and branch, upload script, production CORS, browser test on the hosted site |
+
+### Changes
+- **`apps/web`**: ten screens, API client, Cognito sign-in, shared event data, polling of jobs ([ARCHITECTURE.md §16](./ARCHITECTURE.md#16-web-app-appsweb)). The new entry point [main.jsx](./apps/web/src/main.jsx) replaces the placeholder `apps/web/src/index.js` of M2.
+- **`infra`**: the Amplify app, its branch and the policy `…-hosting` in `bootstrap/deployer.yaml`; the scripts `web-env.js`, `deploy-web.js`, `e2e-web.js` and `demo-event.js`; shared helpers in `scripts/lib`, which `smoke-aws.js` now uses too.
+- **Decisions**: `ADR-023` (Amplify without Git), `ADR-024` (own sign-in page with SRP), `ADR-025` (the backend decides; tests against the real backend code).
+- **Backend and SAM template**: not changed. The CORS parameter `WebAppOrigin` exists since M6.
+- **ESLint and the boundary test**: rules and cases for the web app added; no existing rule or case was weakened.
+
+### Defects Found and Fixed
+- Found by the browser test and by looking at its pictures: the filters filled the full width, and after a re-optimization the result was outside the visible part of the page.
+- Found while comparing the app with the requirements: there was no way to change an event, to rename or delete a family, to choose the priority of friends (`FR-07`), or to write notes for a conflict (`FR-06`). All were added, with tests.
+
+### Commands Executed & Real Results
+
+| Command | Result |
+| :--- | :--- |
+| `npm test` | Exit code `0`: **78 test files, 1217 tests passed**, none skipped (web 7 / 85) |
+| `npm run lint` | Exit code `0` |
+| `npm run web:build` | Exit code `0`: about 168 kB of JavaScript after compression |
+| `npm run e2e:web -- --url=http://localhost:5173` | Exit code `0`: **24 of 24 steps**, also after the last change of the app |
+| Guests who kept their table in the browser test | 399 or 400 of 400, in five complete runs |
+| `npm run smoke:aws` (after moving its helpers) | Exit code `0`: 37 of 37 steps |
+| `npm run smoke:backend` (local) | 27 of 27 steps |
+| `npm run demo:seed`, three times | First run: demo planner and wedding created (400 confirmed, 24 pending, 16 declined guests, 48 tables). Later runs: nothing created |
+| `npm run aws:validate`, `npm run aws:validate-policies` | Exit code `0`, no errors or security warnings |
+| `npm audit --omit=dev` | 0 vulnerabilities |
+| `npm run web:deploy` | **Not run**, there is no Amplify app |
+
+### Known Issues & Limitations
+- Not hosted, so nothing is known yet about the app on its final address.
+- The demo wedding has no seating plan yet. Creating one is the first step of the demonstration.
+- No screens for deleting an event, signing up or resetting a password; no import of CSV files; no formal accessibility audit. Browser tests run in Chrome only.
+- Amplify Hosting will add a small cost for storage and traffic ([ARCHITECTURE.md §11.6](./ARCHITECTURE.md#116-resources-and-cost)).
+
+### Next Step
+The account owner updates the identity stack ([PROJECT_CONTEXT.md §7](./PROJECT_CONTEXT.md#aws-deployment-identity), step 1). Then `npm run web:deploy`, `WebAppOrigin` in `infra/samconfig.toml`, `npm run aws:deploy`, `npm run smoke:aws` and `npm run e2e:web` on the hosted site. After that, the project owner reviews and commits M7.
+
+---
+
+## 2026-12-19 — M7: Web App Online on Amplify Hosting
+
+### Summary
+The account owner updated the identity stack. After that, the deployment identity (profile `shaadi-dev`) put the web app online at `https://main.d2q3x1flukypfm.amplifyapp.com` and added this address to the CORS settings of the API. The workflow of a planner works on the hosted site with Cognito, API Gateway, Lambda, Step Functions and DynamoDB. **M7 is not complete yet**: the rewrite rule of the Amplify app is wrong, and only the account owner can change it. Nothing was committed or pushed, and M8 was not started.
+
+### Defect Found
+Addresses inside the app, such as `/events/…/seating`, are redirected to the same address with a slash at the end, and then delivered as the right page with the status `404`. The cause is the status `404-200` in the rule from the previous entry. Until then, this rule had been checked as a template only, never on Amplify. The check in `npm run web:deploy` found it. The template now contains the rule of the AWS CDK library for single-page apps, with the status `200`, and its test also checks which addresses and files it matches. **The corrected rule itself has not run on Amplify yet.**
+
+### Changes
+- **AWS**: first upload to the Amplify app; `HttpApi` changed in place (the only change in the preview). No resource was replaced or deleted.
+- **Files**: `infra/samconfig.toml` (`WebAppOrigin`), `infra/bootstrap/deployer.yaml` (rewrite rule, not applied), `infra/test/permissions.test.js`, and the four documents. The application code was not changed.
+
+### Commands Executed & Real Results
+
+| Command | Result |
+| :--- | :--- |
+| Outputs of the identity stack, `GetApp`, `GetBranch`, `ListJobs` with `shaadi-dev` | All allowed; stack `UPDATE_COMPLETE`, no Git connection |
+| `npm run web:deploy` | Files online; exit code `1`, because an address inside the app answers `404` |
+| `npm run aws:deploy` | Exit code `0`, `UPDATE_COMPLETE` |
+| CORS preflights | The hosted site and `http://localhost:5173` are allowed; a foreign address and a similar one are not |
+| `npm run e2e:web` on the hosted site | Exit code `1`: the first step expects the status `200` and gets `404` |
+| Temporary copy of this test, which accepts only this status and the slash at the end | **24 of 24 steps**; 399 of 400 guests kept their table |
+| Demo planner on the hosted site (reading only) | The demo wedding is shown with its 400 confirmed guests and 48 tables |
+| `npm run smoke:aws` | Exit code `0`: 37 of 37 steps |
+| `npm test`, `npm run lint` | Exit code `0`: 78 test files, 1217 tests passed |
+| `npm run aws:validate-policies` | No errors or security warnings |
+
+### Next Step
+The account owner updates the identity stack once more ([PROJECT_CONTEXT.md §7](./PROJECT_CONTEXT.md#aws-deployment-identity), step 1). Then `npm run web:deploy` and the unchanged `npm run e2e:web` have to pass on the hosted site.
+
+---
+
+## 2026-12-19 — M7 Completed: Rewrite Rule Corrected, Hosted Site Verified
+
+### Summary
+**M7 is complete.** The account owner applied the corrected rewrite rule with a second update of the identity stack. Every address of the app now answers `200`, also when it is opened directly or reloaded, and the unchanged browser test passes on `https://main.d2q3x1flukypfm.amplifyapp.com` with the real backend. Nothing was committed or pushed, and M8 was not started.
+
+### Deployed Configuration
+- **Rewrite rule** of the Amplify app `shaadi-seating-dev-web`, the only one: source `</^[^.]+$/>`, target `/index.html`, status `200`. Read from Amplify, and the same as in `infra/bootstrap/deployer.yaml`. The security headers are unchanged.
+- **Web app**: deployment 2 on the branch `main`, with the same application code as deployment 1.
+- **API**: CORS for the hosted site and `http://localhost:5173`, as before.
+- **Files changed in this step**: only the four documents.
+
+### Commands Executed & Real Results
+
+| Level | Command | Result |
+| :--- | :--- | :--- |
+| Local | `npm run check` | Exit code `0`: lint without findings, **78 test files, 1217 tests passed**, none skipped |
+| AWS | `npm run smoke:aws` | Exit code `0`: 37 of 37 steps |
+| Hosting | `npm run web:deploy` | Exit code `0`: 11 files online, page, headers and CORS checked |
+| Hosted site | `npm run e2e:web`, unchanged | Exit code `0`: **24 of 24 steps**; 400 of 400 guests kept their table, 4 were added |
+| Hosted site | Nine addresses in Chrome as the demo planner, reading only: `/`, `/events`, the demo event and its six screens | Each `200` without a redirect, opened and reloaded; no browser errors |
+| Hosted site | A file that does not exist | `404`, as intended |
+
+### Known Issues & Limitations
+- The demo wedding has no seating plan yet. Creating one is the first step of the demonstration.
+- No screens for deleting an event, signing up or resetting a password; no import of CSV files; no formal accessibility audit. Browser tests run in Chrome only.
+- The services cost money ([ARCHITECTURE.md §11.6](./ARCHITECTURE.md#116-resources-and-cost)). There is no AWS Budget yet; the account owner can set one up.
+
+### Next Step
+The project owner reviews M7 and approves the commit. Then M8.
+
+---
+
+## 2026-12-19 — Documentation Audit Before M8
+
+### Summary
+Checked the four documents against each other and against the repository. Only the documents were changed: no code, test, script or AWS resource. M7 is still not committed, and M8 was not started.
+
+### Corrections
+- **Broken link**: the entry of M2 linked to `apps/web/src/index.js`, the placeholder that M7 replaced. At the owner's request, the entry now names the old file as text and links to its successor, [main.jsx](./apps/web/src/main.jsx). The first entry of M7 no longer mentions the old link.
+- **Outdated wording**:
+  - `PROJECT_CONTEXT.md`: the review note, and "plans to deploy", although the project is deployed.
+  - `PROJECT_REQUIREMENTS.md`: the columns "Still pending" in §7.3 and §7.4 listed work that has been done since. They now say at which milestone it was open and where the later results are.
+  - `ARCHITECTURE.md`: the review note, the reference to the AWS measurements in §10.4, and the 37 steps of M7 in §13.5.
+- No requirement, decision, status or test result was changed.
+
+### Reported Script `preview`
+`npm run preview -w @shaadi/web` is correct: the script is in [apps/web/package.json](./apps/web/package.json). A temporary checker outside the repository had looked for it only in the root `package.json`. The checker was corrected; the project needed no change. The repository has no documentation checker of its own.
+
+### Commands Executed & Real Results
+
+| Command | Result |
+| :--- | :--- |
+| `npm run check` | Exit code `0`: lint without findings, 78 test files, 1217 tests passed |
+| `git diff --check` | Exit code `0` |
+| Temporary checker: links, anchors, section numbers and npm scripts in all four documents | No broken link, anchor or section number. Two remaining reports are correct history: a command with a local path (Task 1), and the script `bench`, which the entry of M4 names as removed. |
+
+No command was run against AWS.
+
+### Next Step
+The project owner reviews M7 and approves the commit. Then M8.

@@ -9,17 +9,16 @@
  * four jobs at once.
  */
 import { strict as assert } from 'node:assert';
-import { randomBytes } from 'node:crypto';
-import { CloudFormationClient, DescribeStacksCommand } from '@aws-sdk/client-cloudformation';
 import { CloudWatchLogsClient, paginateFilterLogEvents } from '@aws-sdk/client-cloudwatch-logs';
-import { AdminCreateUserCommand, AdminDeleteUserCommand, AdminInitiateAuthCommand, AdminSetUserPasswordCommand, CognitoIdentityProviderClient } from '@aws-sdk/client-cognito-identity-provider';
 import { DescribeExecutionCommand, SFNClient, paginateGetExecutionHistory } from '@aws-sdk/client-sfn';
 import { derivePlanIdFromJobId } from '@shaadi/domain';
 import { createDocumentClient, createDynamoTable, createRepositories } from '@shaadi/persistence';
 import { validatePlan } from '@shaadi/validator';
 import { changeRsvps, checkSampleWedding, checkSeating, checkSmallEvent, createClient, createReport, runJob } from '../../packages/backend/scripts/smokeChecks.js';
 import { summarizeHistory, summarizeJobs, summarizeLambdaReports, summarizeTimes, toTable } from './lib/measurements.js';
-import { STACK_NAME, SetupError, requireProjectSession, runScript } from './lib/session.js';
+import { SetupError, requireProjectSession, runScript } from './lib/session.js';
+import { readOutputs } from './lib/stacks.js';
+import { createUserAdmin, newPassword, temporaryAddress } from './lib/users.js';
 
 const keep = process.argv.includes('--keep');
 const rounds = Number(process.argv.find((arg) => arg.startsWith('--rounds='))?.slice('--rounds='.length) ?? 0);
@@ -29,19 +28,11 @@ const CLEANUP_LIMIT_MS = 60_000;
 const SMALL_EVENT_JOBS = 3;
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function readOutputs(region) {
-  const { Stacks } = await new CloudFormationClient({ region }).send(new DescribeStacksCommand({ StackName: STACK_NAME })).catch((error) => {
-    if (error.name === 'ValidationError') throw new SetupError(`The stack ${STACK_NAME} does not exist in ${region}. Deploy it with "npm run aws:deploy".`);
-    throw error;
-  });
-  return Object.fromEntries(Stacks[0].Outputs.map(({ OutputKey, OutputValue }) => [OutputKey, OutputValue]));
-}
-
 await runScript(async () => {
   if (!Number.isInteger(rounds) || rounds < 0 || rounds > 40) throw new SetupError('--rounds needs a whole number from 0 to 40.');
   const { region } = await requireProjectSession();
-  const outputs = await readOutputs(region);
-  const cognito = new CognitoIdentityProviderClient({ region });
+  const outputs = await readOutputs();
+  const cognito = createUserAdmin(outputs);
   const sfn = new SFNClient({ region });
   const logs = new CloudWatchLogsClient({ region });
   const repositories = createRepositories({ table: createDynamoTable({ documentClient: createDocumentClient({ region }), tableName: outputs.TableName }) });
@@ -54,17 +45,12 @@ await runScript(async () => {
   const target = { baseUrl: outputs.ApiUrl, tokens: {}, hasGateway: true, pollMs: 500, onResponse: (response) => responses.push(response) };
 
   async function signIn(name) {
-    const Username = `smoke-${name}-${randomBytes(4).toString('hex')}@example.com`;
-    const Password = `${randomBytes(18).toString('base64url')}aA1`;
-    const UserPoolId = outputs.UserPoolId;
-    // No message is sent, and example.com belongs to nobody.
-    await cognito.send(new AdminCreateUserCommand({ UserPoolId, Username, MessageAction: 'SUPPRESS', UserAttributes: [{ Name: 'email', Value: Username }, { Name: 'email_verified', Value: 'true' }] }));
-    users.push(Username);
-    await cognito.send(new AdminSetUserPasswordCommand({ UserPoolId, Username, Password, Permanent: true }));
-    const { AuthenticationResult } = await cognito.send(
-      new AdminInitiateAuthCommand({ UserPoolId, ClientId: outputs.UserPoolClientId, AuthFlow: 'ADMIN_USER_PASSWORD_AUTH', AuthParameters: { USERNAME: Username, PASSWORD: Password } }),
-    );
-    return AuthenticationResult.AccessToken;
+    const username = temporaryAddress(`smoke-${name}`);
+    const password = newPassword();
+    await cognito.create(username);
+    users.push(username);
+    await cognito.setPassword(username, password);
+    return cognito.signIn(username, password);
   }
 
   const executionArnOf = (jobId) => `${outputs.StateMachineArn.replace(':stateMachine:', ':execution:')}:${jobId}`;
@@ -245,8 +231,8 @@ await runScript(async () => {
           }
         });
       }
-      for (const Username of keep ? users.slice(1) : users) {
-        await step('delete a temporary user', () => cognito.send(new AdminDeleteUserCommand({ UserPoolId: outputs.UserPoolId, Username })));
+      for (const username of keep ? users.slice(1) : users) {
+        await step('delete a temporary user', () => cognito.remove(username));
       }
     });
   }

@@ -1,3 +1,4 @@
+import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
 
 /** Only with a running DynamoDB Local (`npm run test:dynamodb-local`). Without the endpoint there is no such project, so the script fails instead of passing without a test. */
@@ -58,6 +59,19 @@ export default defineConfig({
           include: ['infra/test/**/*.test.js'],
           environment: 'node',
           testTimeout: 60_000,
+        },
+      },
+      {
+        // The web app is tested with its own Vite settings, but without its `.env.local`.
+        plugins: [react()],
+        root: 'apps/web',
+        envDir: false,
+        test: {
+          name: 'web',
+          include: ['test/**/*.test.{js,jsx}'],
+          environment: 'jsdom',
+          setupFiles: ['test/setup.js'],
+          testTimeout: 30_000,
         },
       },
       ...dynamoDbLocal,

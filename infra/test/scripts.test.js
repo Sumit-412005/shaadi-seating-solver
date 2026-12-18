@@ -2,6 +2,8 @@
 import { describe, expect, test, vi } from 'vitest';
 import { summarizeHistory, summarizeJobs, summarizeLambdaReports, summarizeTimes, toTable } from '../scripts/lib/measurements.js';
 import { SetupError, requireProjectSession } from '../scripts/lib/session.js';
+import { readOutputs, readWebApp, webSettings } from '../scripts/lib/stacks.js';
+import { createUserAdmin, newPassword, temporaryAddress } from '../scripts/lib/users.js';
 
 describe('the check before a script changes something in AWS', () => {
   const account = '123456789012';
@@ -35,6 +37,56 @@ describe('the check before a script changes something in AWS', () => {
     } finally {
       log.mockRestore();
     }
+  });
+});
+
+describe('the stacks', () => {
+  const clientOf = (Outputs) => ({ send: vi.fn(async () => ({ Stacks: [{ Outputs }] })) });
+  const refusing = (name) => ({ send: () => Promise.reject(Object.assign(new Error('internal text'), { name })) });
+
+  test('the web app gets public settings only', async () => {
+    const outputs = await readOutputs(clientOf(Object.entries({ ApiUrl: 'https://api', UserPoolId: 'pool', UserPoolClientId: 'client', TableName: 'table', StateMachineArn: 'arn' }).map(([OutputKey, OutputValue]) => ({ OutputKey, OutputValue }))));
+    expect(webSettings(outputs)).toEqual({ VITE_API_URL: 'https://api', VITE_AWS_REGION: 'ap-south-1', VITE_USER_POOL_ID: 'pool', VITE_USER_POOL_CLIENT_ID: 'client' });
+  });
+
+  test('a stack that does not exist is explained', async () => {
+    await expect(readOutputs(refusing('ValidationError'))).rejects.toThrow(/npm run aws:deploy/);
+  });
+
+  test('the hosting is read from the identity stack', async () => {
+    const client = clientOf([{ OutputKey: 'WebAppId', OutputValue: 'd1' }, { OutputKey: 'WebAppUrl', OutputValue: 'https://main.d1.amplifyapp.com' }]);
+    expect(await readWebApp(client)).toEqual({ appId: 'd1', branchName: 'main', url: 'https://main.d1.amplifyapp.com' });
+    expect(client.send.mock.calls[0][0].input).toEqual({ StackName: 'shaadi-seating-dev-identity' });
+  });
+
+  test.each([['no permission yet', refusing('AccessDenied')], ['an old version of the stack', clientOf([{ OutputKey: 'DeployerName', OutputValue: 'x' }])]])('missing hosting (%s) names the person who can create it', async (_, client) => {
+    const error = await readWebApp(client).catch((e) => e);
+    expect(error).toBeInstanceOf(SetupError);
+    expect(error.message).toMatch(/account owner has to update the stack shaadi-seating-dev-identity/);
+  });
+
+  test('another problem is not hidden', async () => {
+    await expect(readWebApp(refusing('ThrottlingException'))).rejects.toThrow('internal text');
+  });
+});
+
+describe('users for the scripts', () => {
+  test('a password follows the policy of the pool and is never the same', () => {
+    const passwords = Array.from({ length: 50 }, newPassword);
+    for (const password of passwords) expect(password).toMatch(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{12,}$/);
+    expect(new Set(passwords).size).toBe(50);
+    expect(temporaryAddress('e2e')).toMatch(/^e2e-[0-9a-f]{8}@example\.com$/);
+  });
+
+  test('a user is created without a message, and an existing one is left alone', async () => {
+    const client = { send: vi.fn(async () => ({})) };
+    const users = createUserAdmin({ UserPoolId: 'pool', UserPoolClientId: 'client' }, client);
+    expect(await users.create('a@example.com')).toBe(true);
+    expect(client.send.mock.calls[0][0].input).toMatchObject({ UserPoolId: 'pool', Username: 'a@example.com', MessageAction: 'SUPPRESS' });
+    client.send.mockRejectedValueOnce(Object.assign(new Error(), { name: 'UsernameExistsException' }));
+    expect(await users.create('a@example.com')).toBe(false);
+    client.send.mockRejectedValueOnce(Object.assign(new Error(), { name: 'AccessDeniedException' }));
+    await expect(users.create('a@example.com')).rejects.toHaveProperty('name', 'AccessDeniedException');
   });
 });
 

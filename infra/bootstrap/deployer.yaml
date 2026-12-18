@@ -26,6 +26,7 @@ Resources:
         - !Ref DeployStackPolicy
         - !Ref DeployServicesPolicy
         - !Ref TestPolicy
+        - !Ref HostingPolicy
 
   # The most that any role of the application can do. The deployer can create roles only with this limit, so
   # creating a role is no way to get more permissions than the deployer has.
@@ -344,7 +345,80 @@ Resources:
             Action: states:ListExecutions
             Resource: !Sub arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:shaadi-seating-${Stage}-*
 
+  # The web app (AWS Amplify Hosting), without its files. "npm run web:deploy" builds the files and uploads them.
+  # There is no connection to a Git provider, and no role, because Amplify builds nothing here.
+  # The owner creates the app, so that the deployer needs no permission to create, change or delete any app.
+  WebApp:
+    Type: AWS::Amplify::App
+    Properties:
+      Name: !Sub shaadi-seating-${Stage}-web
+      Description: Web app of the Shaadi Seating Solver
+      Platform: WEB
+      # The app has one HTML file, which shows the page that belongs to the address. So every address without a
+      # dot gets this file, with 200. A missing file, such as an old script, still gets 404. The status
+      # 404-200 is not enough: Amplify then adds a slash to the address and answers 404 with the page.
+      CustomRules:
+        - Source: </^[^.]+$/>
+          Target: /index.html
+          Status: '200'
+      CustomHeaders: |
+        customHeaders:
+          - pattern: '**'
+            headers:
+              - key: Strict-Transport-Security
+                value: max-age=31536000
+              - key: X-Content-Type-Options
+                value: nosniff
+              - key: X-Frame-Options
+                value: DENY
+              - key: Referrer-Policy
+                value: strict-origin-when-cross-origin
+      Tags:
+        - Key: Project
+          Value: ShaadiSeatingSolver
+
+  WebAppBranch:
+    Type: AWS::Amplify::Branch
+    Properties:
+      AppId: !GetAtt WebApp.AppId
+      BranchName: main
+      Stage: PRODUCTION
+      EnableAutoBuild: false
+      Tags:
+        - Key: Project
+          Value: ShaadiSeatingSolver
+
+  # "npm run web:deploy": upload a new version of the web app into this one branch, and nothing else in Amplify.
+  HostingPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub shaadi-seating-${Stage}-hosting
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: LookAtTheWebApp
+            Effect: Allow
+            Action: amplify:GetApp
+            Resource: !GetAtt WebApp.Arn
+          - Sid: UploadTheWebApp
+            Effect: Allow
+            Action: [amplify:GetBranch, amplify:CreateDeployment, amplify:StartDeployment, amplify:GetJob, amplify:ListJobs]
+            Resource:
+              - !GetAtt WebAppBranch.Arn
+              - !Sub ${WebAppBranch.Arn}/*
+          # The ID and the address of the web app are outputs of this stack. It has no secret outputs.
+          - Sid: ReadTheOutputsOfThisStack
+            Effect: Allow
+            Action: cloudformation:DescribeStacks
+            Resource: !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/shaadi-seating-${Stage}-identity/*
+
 Outputs:
+  WebAppId:
+    Description: ID of the Amplify app
+    Value: !GetAtt WebApp.AppId
+  WebAppUrl:
+    Description: Address of the web app, which is also the parameter WebAppOrigin of the application stack
+    Value: !Sub https://${WebAppBranch.BranchName}.${WebApp.DefaultDomain}
   DeployerName:
     Description: Give this user a console password and an MFA device
     Value: !Ref Deployer

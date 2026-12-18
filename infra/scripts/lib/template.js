@@ -29,6 +29,9 @@ const ARNS = {
   'AWS::Serverless::Function': ({ FunctionName }) => `arn:aws:lambda:${REGION}:${ACCOUNT}:function:${FunctionName}`,
   'AWS::Serverless::StateMachine': ({ Name }) => `arn:aws:states:${REGION}:${ACCOUNT}:stateMachine:${Name}`,
   'AWS::IAM::ManagedPolicy': ({ ManagedPolicyName }) => `arn:aws:iam::${ACCOUNT}:policy/${ManagedPolicyName}`,
+  // AWS makes up the ID of an app. The branch has no other properties that `render` knows, and this project has only one.
+  'AWS::Amplify::App': () => `arn:aws:amplify:${REGION}:${ACCOUNT}:apps/d1example`,
+  'AWS::Amplify::Branch': () => `arn:aws:amplify:${REGION}:${ACCOUNT}:apps/d1example/branches/main`,
   // With `:*`, as the attribute `Arn` of a log group has it.
   'AWS::Logs::LogGroup': ({ LogGroupName }) => `arn:aws:logs:${REGION}:${ACCOUNT}:log-group:${LogGroupName}:*`,
 };

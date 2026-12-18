@@ -1,7 +1,7 @@
 /** What the deployment identity and the roles may do, request by request. AWS has the last word; see ARCHITECTURE.md (section 11.4). */
 import { describe, expect, test } from 'vitest';
 import { template } from './helpers/workflow.js';
-import { deployerMay, roleMay } from './helpers/iam.js';
+import { bootstrap, deployerMay, roleMay } from './helpers/iam.js';
 
 const AT = 'ap-south-1:123456789012';
 const API = 'arn:aws:apigateway:ap-south-1::';
@@ -9,6 +9,8 @@ const POOL = `arn:aws:cognito-idp:${AT}:userpool/ap-south-1_abc`;
 const BUCKET = 'arn:aws:s3:::aws-sam-cli-managed-default-samclisourcebucket-x1';
 const ROLE = 'arn:aws:iam::123456789012:role/shaadi-seating-solver-dev-ApiFunctionRole-X1';
 const LOGS = `arn:aws:logs:${AT}:log-group:`;
+const WEB_APP = `arn:aws:amplify:${AT}:apps/d1example`;
+const OTHER_APP = `arn:aws:amplify:${AT}:apps/d2other`;
 const cloudFormation = { 'aws:CalledViaFirst': 'cloudformation.amazonaws.com' };
 const ours = { 'aws:ResourceTag/Project': 'ShaadiSeatingSolver' };
 const newAndOurs = { ...cloudFormation, 'aws:RequestTag/Project': 'ShaadiSeatingSolver' };
@@ -42,6 +44,10 @@ describe('the deployer may', () => {
     ['create the log group of the API', 'logs:CreateLogGroup', `${LOGS}/aws/apigateway/shaadi-seating-dev`],
     ['search the logs of a function', 'logs:FilterLogEvents', `${LOGS}/aws/lambda/shaadi-seating-dev-api`],
     ['create the state machine', 'states:CreateStateMachine', `arn:aws:states:${AT}:stateMachine:shaadi-seating-dev-optimization`],
+    ['read the address of the web app', 'cloudformation:DescribeStacks', `arn:aws:cloudformation:${AT}:stack/shaadi-seating-dev-identity/0a1b`],
+    ['create a deployment of the web app', 'amplify:CreateDeployment', `${WEB_APP}/branches/main`],
+    ['start it', 'amplify:StartDeployment', `${WEB_APP}/branches/main/deployments/start`],
+    ['look at its progress', 'amplify:GetJob', `${WEB_APP}/branches/main/jobs/0000000001`],
     ['execute a change set of the stack', 'cloudformation:ExecuteChangeSet', `arn:aws:cloudformation:${AT}:stack/shaadi-seating-solver-dev/0a1b`],
   ])('%s', (_, action, resource, context) => expect(deployerMay(action, resource, context)).toBe(true));
 });
@@ -74,6 +80,12 @@ describe('the deployer may not', () => {
     ['use another bucket', 's3:GetObject', 'arn:aws:s3:::photos/shaadi-seating-solver-dev/0123', inThisAccount],
     ['delete the stack', 'cloudformation:DeleteStack', `arn:aws:cloudformation:${AT}:stack/shaadi-seating-solver-dev/0a1b`],
     ['change its own stack', 'cloudformation:CreateChangeSet', `arn:aws:cloudformation:${AT}:stack/shaadi-seating-dev-identity/0a1b`],
+    ['create an Amplify app', 'amplify:CreateApp', `arn:aws:amplify:${AT}:apps/*`, { 'aws:RequestTag/Project': 'ShaadiSeatingSolver' }],
+    ['change the settings of the web app', 'amplify:UpdateApp', WEB_APP],
+    ['delete the web app', 'amplify:DeleteApp', WEB_APP],
+    ['upload to another branch of the web app', 'amplify:CreateDeployment', `${WEB_APP}/branches/other`],
+    ['upload to another app', 'amplify:CreateDeployment', `${OTHER_APP}/branches/main`],
+    ['read another app, whose settings may have secrets', 'amplify:GetApp', OTHER_APP],
     ['work in another region', 'lambda:CreateFunction', 'arn:aws:lambda:us-east-1:123456789012:function:shaadi-seating-dev-api'],
   ])('%s', (_, action, resource, context) => expect(deployerMay(action, resource, context)).toBe(false));
 });
@@ -109,6 +121,16 @@ describe('the roles', () => {
     // Without a role of its own, SAM would generate one for it, with a managed policy and without the boundary.
     for (const { Properties } of [...functions, template.Resources.OptimizationWorkflow]) expect(Properties.Role).toBeDefined();
   });
+});
+
+test('the web app is hosted without a Git provider and without a role, and always answers with the page of the app', () => {
+  const { WebApp, WebAppBranch } = bootstrap.Resources;
+  for (const field of ['Repository', 'OauthToken', 'AccessToken', 'IAMServiceRole', 'ComputeRoleArn', 'EnvironmentVariables']) expect(WebApp.Properties).not.toHaveProperty(field);
+  expect(WebApp.Properties.CustomRules).toEqual([{ Source: '</^[^.]+$/>', Target: '/index.html', Status: '200' }]);
+  const isPage = (path) => new RegExp(WebApp.Properties.CustomRules[0].Source.slice(2, -2)).test(path);
+  expect(['/login', '/events', '/events/evt_01MA5FG3EM6FN31ZCHCWSE0821/plans/pln_01MA5FG3EM6FN31ZCHCWSE0821'].every(isPage)).toBe(true);
+  expect(['/index.html', '/favicon.svg', '/assets/index-KtP7I85I.js', '/assets/marcellus-latin-400-normal-86dSXJnk.woff2'].some(isPage)).toBe(false);
+  expect(WebAppBranch.Properties).toMatchObject({ BranchName: 'main', EnableAutoBuild: false });
 });
 
 test('what the conditions look for is really set: the project tag on the user pool, the API and its stage', () => {

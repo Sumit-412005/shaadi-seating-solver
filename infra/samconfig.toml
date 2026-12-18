@@ -18,5 +18,5 @@ fail_on_empty_changeset = false
 # After a failed deployment, the working resources stay and the next deployment continues from there.
 # A rollback of the first deployment would leave a stack that has to be deleted.
 disable_rollback = true
-parameter_overrides = "Stage=dev"
+parameter_overrides = "Stage=dev WebAppOrigin=https://main.d2q3x1flukypfm.amplifyapp.com"
 tags = "Project=ShaadiSeatingSolver Environment=development ManagedBy=SAM"
