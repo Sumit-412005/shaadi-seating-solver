@@ -4,7 +4,7 @@ const ENTRY = /^([^\s:,]{8,}):([^\s:,]+)$/;
 
 /**
  * The users of the local server. Each one has a fixed token, which takes the place of a Cognito token. This
- * is for development only: in AWS, API Gateway verifies the tokens before the API is called (M6).
+ * is for development only: in AWS, API Gateway verifies the tokens before the API is called.
  *
  * @param {string} [value]  `<token>:<user>,<token>:<user>`, the content of `LOCAL_AUTH_USERS`. Without it
  *   there is one user with a random token.

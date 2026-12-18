@@ -2,7 +2,12 @@ import { defineConfig } from 'vitest/config';
 
 /** Only with a running DynamoDB Local (`npm run test:dynamodb-local`). Without the endpoint there is no such project, so the script fails instead of passing without a test. */
 const dynamoDbLocal = process.env.DYNAMODB_LOCAL_ENDPOINT
-  ? [{ test: { name: 'dynamodb-local', include: ['packages/persistence/test/integration/**/*.test.js'], environment: 'node', testTimeout: 60_000 } }]
+  ? [{ test: { name: 'dynamodb-local', include: ['packages/persistence/test/integration/dynamoDbLocal.test.js'], environment: 'node', testTimeout: 60_000 } }]
+  : [];
+
+/** Only inside `npm run test:dynamodb-aws`, which creates the temporary table and deletes it at the end. */
+const dynamoDbAws = process.env.DYNAMODB_AWS_TEST_TABLE
+  ? [{ test: { name: 'dynamodb-aws', include: ['packages/persistence/test/integration/dynamoDbAws.test.js'], environment: 'node', testTimeout: 180_000, hookTimeout: 60_000 } }]
   : [];
 
 export default defineConfig({
@@ -47,7 +52,16 @@ export default defineConfig({
           testTimeout: 60_000,
         },
       },
+      {
+        test: {
+          name: 'infra',
+          include: ['infra/test/**/*.test.js'],
+          environment: 'node',
+          testTimeout: 60_000,
+        },
+      },
       ...dynamoDbLocal,
+      ...dynamoDbAws,
     ],
   },
 });

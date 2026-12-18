@@ -6,6 +6,7 @@ import { definePlanContract } from '../contract/planContract.js';
 import { defineSeatingInputContract } from '../contract/seatingInputContract.js';
 import { defineTableContract } from '../contract/tableContract.js';
 import { intercept } from '../helpers/fixtures.js';
+import { TABLE_DEFINITION } from '../helpers/tableDefinition.js';
 
 /*
  * The repository contract against DynamoDB Local. It is not part of `npm test`: it needs a running
@@ -22,21 +23,7 @@ const documentClient = createDocumentClient({ endpoint, region: 'local', credent
 const created = [];
 
 async function createPhysicalTable(TableName) {
-  await documentClient.send(
-    new CreateTableCommand({
-      TableName,
-      BillingMode: 'PAY_PER_REQUEST',
-      AttributeDefinitions: ['PK', 'SK', 'GSI1PK', 'GSI1SK'].map((AttributeName) => ({ AttributeName, AttributeType: 'S' })),
-      KeySchema: [{ AttributeName: 'PK', KeyType: 'HASH' }, { AttributeName: 'SK', KeyType: 'RANGE' }],
-      GlobalSecondaryIndexes: [
-        {
-          IndexName: 'GSI1',
-          KeySchema: [{ AttributeName: 'GSI1PK', KeyType: 'HASH' }, { AttributeName: 'GSI1SK', KeyType: 'RANGE' }],
-          Projection: { ProjectionType: 'ALL' },
-        },
-      ],
-    }),
-  );
+  await documentClient.send(new CreateTableCommand({ TableName, ...TABLE_DEFINITION }));
   await waitUntilTableExists({ client: documentClient, maxWaitTime: 30 }, { TableName });
 }
 

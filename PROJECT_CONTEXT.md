@@ -7,7 +7,7 @@
 > - [ARCHITECTURE.md](./ARCHITECTURE.md) — Modules, folder structure, models, DynamoDB design, APIs, algorithms, AWS architecture, testing & debugging strategy, ADRs, milestones
 > - [DEVELOPMENT_LOG.md](./DEVELOPMENT_LOG.md) — Chronological engineering log of verified work, commands, tests and next steps
 >
-> **Last reviewed**: 2026-12-18 (M5 — persistence and backend completed; nothing deployed to AWS).
+> **Last reviewed**: 2026-12-19 (M6 completed — backend deployed to AWS and verified there).
 
 ---
 
@@ -101,14 +101,14 @@ Priorities are defined in [PROJECT_REQUIREMENTS.md §9](./PROJECT_REQUIREMENTS.m
 | :--- | :--- | :--- |
 | **Language** | JavaScript (ES Modules) + JSDoc | No TypeScript (`ADR-001`). |
 | **Frontend** | React, Vite, Tailwind CSS | Hosted on **AWS Amplify Hosting**. Uses `aws-amplify/auth` for Cognito sign-in only; never imports `@aws-sdk/*` directly. |
-| **Backend compute** | AWS Lambda, **Node.js 24.x** (`nodejs24.x`, verified supported), arm64, bundled with esbuild | One HTTP router function plus five workflow task functions. |
+| **Backend compute** | AWS Lambda, **Node.js 24.x** (`nodejs24.x`, verified supported), arm64, bundled with esbuild | One HTTP router function, five workflow task functions and one cleanup function. |
 | **API** | Amazon API Gateway HTTP API + Cognito JWT authorizer | 30 s integration limit → nothing heavy runs synchronously. |
 | **Orchestration** | AWS Step Functions (Standard) | Validate → feasibility branch → optimize & stage → verify → finalize, with retries and failure handling. |
 | **Database** | Amazon DynamoDB, single table, one GSI, on-demand, PITR | AWS SDK for JavaScript v3. |
 | **Auth** | Amazon Cognito User Pool | |
 | **Observability** | Amazon CloudWatch Logs, Step Functions execution history | |
-| **IaC** | AWS SAM (`template.yaml` + ASL definition) | |
-| **Quality tooling** | ESLint flat config (`eslint.config.js`), Vitest (`vitest.config.js`), `fast-check`, `aws-sdk-client-mock`; planned: React Testing Library (M7), Playwright (M8) | ESLint enforces the module boundaries, keeps development code out of deployed code ([ARCHITECTURE.md §2.2](./ARCHITECTURE.md#22-development-only-code)), and rejects `fast-check` assertions that are not awaited. The DynamoDB adapter is verified against the real service in M6 ([ARCHITECTURE.md §13.4](./ARCHITECTURE.md#134-dynamodb-verification-in-m6)). |
+| **IaC** | AWS SAM (`infra/template.yaml` + ASL definition); CloudFormation for the deployment identity (`infra/bootstrap/deployer.yaml`) | Region `ap-south-1`, stack `shaadi-seating-solver-dev`. |
+| **Quality tooling** | ESLint flat config (`eslint.config.js`), Vitest (`vitest.config.js`), `fast-check`, `aws-sdk-client-mock`; planned: React Testing Library (M7), Playwright (M8) | ESLint enforces the module boundaries, keeps development code out of deployed code ([ARCHITECTURE.md §2.2](./ARCHITECTURE.md#22-development-only-code)), and rejects `fast-check` assertions that are not awaited. The DynamoDB adapter is also tested against the real service, with `npm run test:dynamodb-aws` ([ARCHITECTURE.md §13.4](./ARCHITECTURE.md#134-dynamodb-verification-in-m6)). |
 
 ### Architectural Principles
 - **Seven modules** with enforced boundaries: `packages/domain`, `packages/validator`, `packages/optimizer`, `packages/persistence`, `packages/backend`, `apps/web`, `infra/`.
@@ -123,14 +123,15 @@ Priorities are defined in [PROJECT_REQUIREMENTS.md §9](./PROJECT_REQUIREMENTS.m
 
 | Aspect | Status |
 | :--- | :--- |
-| **Current milestone** | **M5 — Persistence & backend: completed** (2026-12-18). The whole backend runs and is tested locally. It has not run on AWS, and its DynamoDB adapter has not run against a real DynamoDB. That check is deferred to M6, on a temporary table in the AWS account ([ARCHITECTURE.md §13.4](./ARCHITECTURE.md#134-dynamodb-verification-in-m6)). |
-| **Next milestone** | **M6 — AWS infrastructure** (`infra/`; see [ARCHITECTURE.md §15](./ARCHITECTURE.md#15-development-milestones)). Not started. M7 (frontend) is not started either. |
-| **Repository** | Git initialized (`main`); baseline `bc334c5`, Task 2 review `949d639`, M2 `f4f68b3`, M3 `32bd295` and M4 `9d14668` committed. M5 is the commit after `9d14668`; it passed its final checkpoint on 2026-12-18. No hosted remote yet (`OD-06`). |
-| **Application source code** | `packages/domain` (M2), `packages/validator` (M3: `F1`–`F8` feasibility, `HC-01`..`HC-07` registry, `SP-01`..`SP-05` scoring + normalization, lock audit, `validatePlan`, `validateAdjustment`) and `packages/optimizer` (M4: `optimizeSeating`, `reoptimizeSeating` — seeded PRNG, constructive + repair + bounded backtracking, simulated annealing with relocate/swap/family-block moves and incremental scoring, multi-start, seat assignment, explanations (at least one tag and a one-sentence summary for every guest), `PlanDiff`, `INCREMENTAL` re-optimization) implemented. M5 added `packages/persistence` (repositories for all entities on one table port, with a DynamoDB adapter and an in-memory table, transactions, batch writer) and `packages/backend` (HTTP API, services, validation, optimization workflow tasks, event cleanup, local development server). Placeholder scaffolds exist for `apps/web`, `infra/`, `e2e/`. |
-| **Dependencies installed** | Root `devDependencies`: `eslint` `^10`, `@eslint/js`, `globals`, `vitest` `^5`, `fast-check` `^5`, `aws-sdk-client-mock` `^4`. Runtime dependencies: only `packages/persistence` has external ones (`@aws-sdk/client-dynamodb`, `@aws-sdk/lib-dynamodb` `^3`). Every other package depends only on `@shaadi/*` packages, and `packages/domain` on nothing. |
-| **AWS resources / deployment** | None. |
-| **Tests executed** | `63` files, `890` tests, all passing, none skipped: `domain` (`9` files, `47` tests), `validator` (`8`, `54`), `optimizer` (`18`, `158`), `persistence` (`7`, `269`) and `backend` (`21`, `362`). `eslint .` passes with zero errors. The API smoke test (`npm run smoke:backend`) passes all `25` steps over real HTTP. |
-| **Measured performance (local)** | 400-guest sample wedding on a laptop (Node `v24.16.0`, Intel i5-1340P). **Solver** (M5 run of `npm run bench:optimizer`, 10 seeds): `FULL` median `382.1 ms` / p95 `404.6 ms` (`NFR-01` target `<= 5 s`); `INCREMENTAL` median `32.7 ms` / p95 `73.0 ms` (`NFR-02` target `<= 1.5 s`); scores identical to M4, zero violations. **Backend** (`npm run measure:backend`, 20 rounds, table in memory): complete `FULL` job median `409.0 ms`, `INCREMENTAL` job `60.5 ms`, from a 9-guest RSVP batch to the new active plan `79.6 ms`, every other API request below `20 ms`. These times include no network, DynamoDB, Lambda or Step Functions; repeat them in M6. Details in [ARCHITECTURE.md §10.4](./ARCHITECTURE.md#104-backend-performance-with-400-guests-measured-in-m5-local) and [DEVELOPMENT_LOG.md](./DEVELOPMENT_LOG.md). |
+| **Current milestone** | **M6 — AWS infrastructure: completed** (2026-12-19). The backend runs in AWS, and its main workflows are verified there end to end: sign-in, API, 400-guest optimization through Step Functions, storage, late RSVPs, deletion. There is no web app yet; Amplify Hosting belongs to M7. |
+| **Next step** | Commit M6 after the project owner has approved it. Then M7 (frontend), which is not started. |
+| **Repository** | Git initialized (`main`); baseline `bc334c5`, Task 2 review `949d639`, M2 `f4f68b3`, M3 `32bd295`, M4 `9d14668` and M5 `9d13f98` committed. M6 is not committed. No hosted remote yet (`OD-06`). |
+| **Application source code** | `packages/domain` (M2), `packages/validator` (M3: `F1`–`F8` feasibility, `HC-01`..`HC-07` registry, `SP-01`..`SP-05` scoring + normalization, lock audit, `validatePlan`, `validateAdjustment`) and `packages/optimizer` (M4: `optimizeSeating`, `reoptimizeSeating` — seeded PRNG, constructive + repair + bounded backtracking, simulated annealing with relocate/swap/family-block moves and incremental scoring, multi-start, seat assignment, explanations (at least one tag and a one-sentence summary for every guest), `PlanDiff`, `INCREMENTAL` re-optimization) implemented. M5 added `packages/persistence` (repositories for all entities on one table port, with a DynamoDB adapter and an in-memory table, transactions, batch writer) and `packages/backend` (HTTP API, services, validation, optimization workflow tasks, event cleanup, local development server). M6 added `packages/backend/src/aws` (Lambda entry points and the ports for Step Functions and Lambda) and `infra/`. Placeholder scaffolds exist for `apps/web` and `e2e/`. |
+| **Dependencies installed** | Root `devDependencies`: `eslint` `^10`, `@eslint/js`, `globals`, `vitest` `^5`, `fast-check` `^5`, `aws-sdk-client-mock` `^4`; for `infra/` since M6: `esbuild`, `jsonata`, `yaml` and five AWS clients for the scripts (`client-accessanalyzer`, `client-cloudformation`, `client-cloudwatch-logs`, `client-cognito-identity-provider`, `client-sts`). Runtime dependencies: `packages/persistence` (`@aws-sdk/client-dynamodb`, `@aws-sdk/lib-dynamodb` `^3`) and `packages/backend` (`@aws-sdk/client-sfn`, `@aws-sdk/client-lambda` `^3`, since M6). The other packages depend only on `@shaadi/*` packages, and `packages/domain` on nothing. |
+| **AWS resources / deployment** | Region `ap-south-1`. Stack `shaadi-seating-solver-dev`, status `UPDATE_COMPLETE`, 28 resources: table, user pool with client, HTTP API with the public stage `$default`, 7 functions, state machine, 5 roles, 4 log groups, permissions and settings of the functions. Stack `aws-sam-cli-managed-default`: bucket for uploads. Stack `shaadi-seating-dev-identity`: the deployment identity. The database and the user pool are empty; all test data was deleted. |
+| **Tests executed** | `71` files, `1112` tests, all passing, none skipped: `domain` (`9` files, `47` tests), `validator` (`8`, `54`), `optimizer` (`18`, `158`), `persistence` (`8`, `375`), `backend` (`22`, `371`) and `infra` (`6`, `107`). `eslint .` passes with zero errors. The local API smoke test (`npm run smoke:backend`) passes all `27` steps. `sam validate --lint` and `sam build` succeed. IAM Access Analyzer reports no error and no security warning, apart from one known wrong finding ([ARCHITECTURE.md §11.4](./ARCHITECTURE.md#114-iam-least-privilege)). **On AWS**: `npm run test:dynamodb-aws` passes (`110` tests), and `npm run smoke:aws -- --rounds=10` passes all `58` steps. |
+| **Measured performance (local)** | 400-guest sample wedding on a laptop (Node `v24.16.0`, Intel i5-1340P). **Solver** (M5 run of `npm run bench:optimizer`, 10 seeds): `FULL` median `382.1 ms` / p95 `404.6 ms` (`NFR-01` target `<= 5 s`); `INCREMENTAL` median `32.7 ms` / p95 `73.0 ms` (`NFR-02` target `<= 1.5 s`); scores identical to M4, zero violations. **Backend** (`npm run measure:backend`, 20 rounds, table in memory): complete `FULL` job median `409.0 ms`, `INCREMENTAL` job `60.5 ms`, from a 9-guest RSVP batch to the new active plan `79.6 ms`, every other API request below `20 ms`. These times include no network, DynamoDB, Lambda or Step Functions. Details in [ARCHITECTURE.md §10.4](./ARCHITECTURE.md#104-backend-performance-with-400-guests-measured-in-m5-local) and [DEVELOPMENT_LOG.md](./DEVELOPMENT_LOG.md). |
+| **Measured performance (AWS)** | 400-guest sample wedding in `ap-south-1`, 2026-12-19. **Solver** on Lambda: `FULL` median `501 ms` / p95 `557 ms`, `INCREMENTAL` `65` / `94 ms`. **Complete job**, from the request to the stored result: `FULL` `1.2 s` / `1.4 s` (target `<= 30 s`), `INCREMENTAL` `0.8 s` / `1.1 s`. **API**, seen from the development computer over the internet: medians from `68` to `425 ms`. Details in [ARCHITECTURE.md §10.5](./ARCHITECTURE.md#105-performance-on-aws-with-400-guests-measured-in-m6). |
 
 ---
 
@@ -139,7 +140,7 @@ Priorities are defined in [PROJECT_REQUIREMENTS.md §9](./PROJECT_REQUIREMENTS.m
 ### Prerequisites
 - Node.js `>= 24` and npm `>= 10`
 - Git
-- AWS CLI v2 and AWS SAM CLI (from M6, for deployment)
+- AWS CLI v2 and AWS SAM CLI, only for AWS. If a terminal does not find `aws` or `sam` after the installation, open a new one.
 
 ### Workspace Commands
 ```powershell
@@ -150,6 +151,7 @@ npm run test:validator               # run packages/validator tests only
 npm run test:optimizer               # run packages/optimizer tests only
 npm run test:persistence             # run packages/persistence tests only
 npm run test:backend                 # run packages/backend tests only
+npm run test:infra                   # run infra tests only (template, IAM, state machine, bundles)
 npm run test:dynamodb-local          # repository contract on DynamoDB Local (optional, not part of the plan, see below)
 npm run dev:backend                  # local backend without data
 npm run dev:backend -- --sample      # local backend with the 400-guest sample wedding and an active plan
@@ -160,7 +162,15 @@ npm run bench:optimizer              # 400-guest optimizer benchmark (FULL + INC
 npm run lint                         # ESLint incl. module-boundary rules
 npm run check                        # lint + tests
 npm run dev --workspace=apps/web     # Vite dev server (planned M7+)
-sam validate --lint; sam build; sam deploy --guided   # backend stack (planned M6+)
+
+# AWS (see "AWS Deployment" below)
+npm run build:lambda                 # bundle the Lambda functions into infra/dist
+npm run aws:validate                 # sam validate with lint
+npm run aws:build                    # build:lambda + sam build
+npm run aws:validate-policies        # check all IAM policies with IAM Access Analyzer (reads only, needs an AWS session)
+npm run test:dynamodb-aws            # repository contract on a temporary table in AWS
+npm run aws:deploy                   # build and deploy the development stack
+npm run smoke:aws                    # end-to-end test and measurements of the deployed stack
 ```
 The split between AWS Console and CLI/SAM tasks is defined in [ARCHITECTURE.md §11.5](./ARCHITECTURE.md#115-aws-console-vs-aws-cli--sam-cli-responsibilities). Run the measurements while nothing else is running.
 
@@ -195,13 +205,70 @@ Invoke-RestMethod "$api/events/<eventId>/optimize" -Headers $headers -Method Pos
 Invoke-RestMethod "$api/events/<eventId>/plans/active" -Headers $headers
 ```
 
-3. **DynamoDB**: the adapter is verified in M6 against the actual service, on a temporary development table ([ARCHITECTURE.md §13.4](./ARCHITECTURE.md#134-dynamodb-verification-in-m6)). Docker, Java and DynamoDB Local are not needed for this project. If somebody has DynamoDB Local anyway, the repository contract can run against it. The tests create tables with names of their own and delete only those. Without the variable the command fails instead of passing without a test. It has never been run.
+3. **DynamoDB**: `npm run test:dynamodb-aws` checks the adapter against the actual service, on a temporary table ([ARCHITECTURE.md §13.4](./ARCHITECTURE.md#134-dynamodb-verification-in-m6)). It passed on 2026-12-19. Docker, Java and DynamoDB Local are not needed for this project. If somebody has DynamoDB Local anyway, the repository contract can run against it. The tests create tables with names of their own and delete only those. Without the variable the command fails instead of passing without a test. It has never been run.
 
 ```powershell
 $env:DYNAMODB_LOCAL_ENDPOINT = 'http://127.0.0.1:8000'; npm run test:dynamodb-local
 ```
 
 All routes and their contracts are in [ARCHITECTURE.md §6](./ARCHITECTURE.md#6-rest-api-contracts-apiv1).
+
+### AWS Deployment Identity
+**Done once by the owner of the AWS account.** The root user can do everything and cannot be limited, so the scripts of this project refuse it. [infra/bootstrap/deployer.yaml](./infra/bootstrap/deployer.yaml) creates the IAM user `shaadi-seating-dev-deployer` instead, with permissions for this project only ([ARCHITECTURE.md §11.4](./ARCHITECTURE.md#114-iam-least-privilege)). No access keys are needed, for the root user or for this one.
+
+1. **Create the identity.** Signed in as the account owner, in the root folder of the repository. The first command only reads; go on if it ends with "No errors or security warnings."
+
+```powershell
+npm run aws:validate-policies
+aws cloudformation deploy --region ap-south-1 --stack-name shaadi-seating-dev-identity --template-file infra/bootstrap/deployer.yaml --capabilities CAPABILITY_NAMED_IAM
+```
+
+2. **Give it a sign-in.** In the AWS Console: *IAM → Users → shaadi-seating-dev-deployer → Security credentials*. Choose *Enable console access* with a password of your own, then *Assign MFA device*. Do not create an access key.
+3. **Sign in on this computer.** The browser must not be signed in as the root user any more; enter the account ID, the user name and the password.
+
+```powershell
+aws configure set region ap-south-1 --profile shaadi-dev
+aws login --profile shaadi-dev
+```
+
+4. **Use this profile** in every terminal that works with AWS, and check it. The answer must end with `user/shaadi-seating-dev-deployer`.
+
+```powershell
+$env:AWS_PROFILE = 'shaadi-dev'
+aws sts get-caller-identity --query Arn --output text
+```
+
+The deployer may change only an HTTP API and a user pool with the tag `Project=ShaadiSeatingSolver`, and may create and tag them only through CloudFormation. So do not remove this tag, and do not create them by hand.
+
+If a deployment later fails with `AccessDenied`, add exactly the missing action to the template and repeat step 1. Do not attach administrator permissions.
+
+### AWS Deployment
+With the profile from above:
+
+```powershell
+npm run test:dynamodb-aws    # first: the database adapter on a temporary table, which is deleted at the end
+npm run aws:deploy           # creates or updates the stack shaadi-seating-solver-dev in ap-south-1
+npm run smoke:aws            # end-to-end test with 400 guests; add "-- --keep" to keep the sample event,
+                             # or "-- --rounds=10" for measurements
+```
+
+- **Addresses**: `npm run aws:deploy` prints the outputs `ApiUrl`, `UserPoolId` and `UserPoolClientId`, which the web app will need in M7.
+- **See the changes before they are made**: in `infra/`, `sam deploy --no-execute-changeset`. Stop if it wants to replace or remove `DataTable` or `UserPool`.
+- **Accounts**: visitors cannot sign up by themselves (parameter `AllowSelfSignUp`). Create a user with the pool ID from the outputs; Cognito sends the temporary password by email:
+
+```powershell
+aws cognito-idp admin-create-user --region ap-south-1 --user-pool-id <UserPoolId> --username <email> --user-attributes Name=email,Value=<email> Name=email_verified,Value=true
+```
+
+- **Temporary resources**: the test table `shaadi-contract-test-*` and the users `smoke-*@example.com` are deleted by the scripts themselves. If a computer was switched off in between, look for and delete what is left:
+
+```powershell
+aws dynamodb list-tables --region ap-south-1 --query "TableNames[?starts_with(@, 'shaadi-contract-test-')]"
+aws dynamodb delete-table --region ap-south-1 --table-name <shaadi-contract-test-...>
+```
+
+- **Persistent data**: the table `shaadi-seating-dev` (weddings) and the user pool `shaadi-seating-dev` (accounts). Both are protected against deletion and stay even if the stack is deleted. The deployer may not delete them.
+- **Cost**: every service is paid by use, and nothing runs while nobody uses it. The stack is **not free**: requests, stored data, backups and logs cost money beyond the free allowances of the account. Details in [ARCHITECTURE.md §11.6](./ARCHITECTURE.md#116-resources-and-cost).
 
 ---
 

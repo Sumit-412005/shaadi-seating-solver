@@ -92,7 +92,7 @@ import { InternalInvariantError } from '@shaadi/domain';
  * @property {HistoryRepository} history
  *
  * Starts the optimization workflow of a stored job and returns without waiting for it. Step Functions in
- * AWS (M6), `local/localWorkflow.js` in development.
+ * AWS (`aws/ports.js`), `local/localWorkflow.js` in development.
  * @typedef {{ start: (input: { eventId: string, jobId: string }) => Promise<void> }} WorkflowStarter
  *
  * Requests the deletion of all records of an event in status `DELETING`, without waiting for it.

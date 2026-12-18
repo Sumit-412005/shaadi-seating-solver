@@ -2,7 +2,7 @@
 
 > **Related Documents**: [PROJECT_CONTEXT.md](./PROJECT_CONTEXT.md) | [PROJECT_REQUIREMENTS.md](./PROJECT_REQUIREMENTS.md) | [DEVELOPMENT_LOG.md](./DEVELOPMENT_LOG.md)
 >
-> **Last reviewed**: 2026-12-18 (M5 — persistence and backend, `ADR-016`..`ADR-018`). Requirement IDs (`FR-*`, `HC-*`, `IV-*`, `SP-*`, `NFR-*`, `AC-*`, `DR-*`, `OD-*`) are defined in [PROJECT_REQUIREMENTS.md](./PROJECT_REQUIREMENTS.md).
+> **Last reviewed**: 2026-12-19 (M6 — AWS infrastructure, deployed and verified, `ADR-019`..`ADR-022`). Requirement IDs (`FR-*`, `HC-*`, `IV-*`, `SP-*`, `NFR-*`, `AC-*`, `DR-*`, `OD-*`) are defined in [PROJECT_REQUIREMENTS.md](./PROJECT_REQUIREMENTS.md).
 
 ---
 
@@ -61,7 +61,7 @@ flowchart TB
 | **Persistence** | `packages/persistence` | DynamoDB repositories implementing repository interfaces, key builders, batch writer, transactions. | `domain`, `@aws-sdk/client-dynamodb`, `@aws-sdk/lib-dynamodb` | React, `optimizer`, `backend`, API Gateway event types |
 | **Backend** | `packages/backend` | Use-case services, HTTP router/handlers, Step Functions task handlers, auth helpers. | `domain`, `validator`, `optimizer`, `persistence`, `@aws-sdk/client-sfn`, `@aws-sdk/client-lambda` | React, DOM |
 | **Frontend** | `apps/web` | React SPA, API client, dashboard, forms, import, CSV export. | `domain`, `validator`, React, Tailwind, `aws-amplify` (**`aws-amplify/auth` only**, for Cognito sign-in), icon library | `@aws-sdk/*` (direct), `persistence`, `backend`, `optimizer` |
-| **Infrastructure** | `infra/` | SAM template, state machine definition, `amplify.yml`. | SAM / CloudFormation / ASL | application runtime code |
+| **Infrastructure** | `infra/` | SAM template, state machine definition, deployment identity, build and test scripts for AWS; `amplify.yml` in M7. | SAM / CloudFormation / ASL; its scripts and tests may import all packages | application runtime code |
 
 Boundaries are enforced with ESLint **flat config** (`eslint.config.js`) using per-directory `no-restricted-imports` rules, plus explicit `dependencies` (`"0.1.0"` workspace versions across `@shaadi/*` packages) in each workspace `package.json`.
 
@@ -70,7 +70,7 @@ Boundaries are enforced with ESLint **flat config** (`eslint.config.js`) using p
 - **Hard constraints** are registered in `validator/src/constraints/index.js` as objects `{ id, codes, description, checkPlan(ctx) → Violation[], checkMove(ctx, move) → Violation|null }`, where `move` is `{ guestId, toTableId, tableGuestIds, availableWheelchairSeats? }`. Adding a constraint means adding one module plus tests; the optimizer calls the registry, never constraint-specific code, for move legality.
 - **Soft preferences** are registered in `validator/src/preferences/index.js` as `{ id, defaultWeights, isApplicable(ctx), score(ctx) → [0,1] }`. Normalization (requirements §3.1) needs no change when a preference is added. *(M4 decision)* Incremental deltas are **not** registry `delta(state, move)` methods. They live in the optimizer's `state.js` as per-component accumulators that use the validator's arithmetic. The validator may not depend on optimizer state (§2), so this keeps the dependency direction intact and leaves `score(ctx)` as the single reference. Adding a preference therefore also needs one accumulator term in `optimizer/src/state.js`. The tests compare accumulated deltas against `scorePlan` (§8.7).
 - **Persistence is replaceable**: the backend services depend on repository interfaces (JSDoc `@typedef` ports in `backend/src/ports.js`) that are injected when the application is put together (`createApi`, `createWorkflowTasks`, `createEventCleanup`). `@shaadi/persistence` implements them once, on a small table port with two adapters: DynamoDB and, for tests and local development, memory (`ADR-017`).
-- **Workflow and cleanup are ports too**: `WorkflowStarter.start({ eventId, jobId })` and `CleanupRequester.request(eventId)`. M6 implements them with Step Functions and an asynchronous Lambda call; `backend/src/local/` implements them in one process.
+- **Workflow and cleanup are ports too**: `WorkflowStarter.start({ eventId, jobId })` and `CleanupRequester.request(eventId)`. `backend/src/aws/ports.js` implements them with Step Functions and an asynchronous Lambda call; `backend/src/local/` implements them in one process.
 - **Physical seats**: seats are currently numbered `1..capacity` around a ring (adjacency = `seat ± 1 mod capacity`). A future `Table.seats[]` with coordinates can replace the ring adjacency function without changing assignments (`tableId`, `seatNumber`).
 
 ### 2.2 Development-Only Code
@@ -79,7 +79,7 @@ Some code must never be deployed: tests, scripts, the local backend and the tabl
 
 | Deployed code must not import | Why |
 | :--- | :--- |
-| Packages of the root `devDependencies`: `vitest`, `fast-check`, `aws-sdk-client-mock`, `eslint`, `globals` | They are not installed in a deployment. |
+| Packages of the root `devDependencies`: `vitest`, `fast-check`, `aws-sdk-client-mock`, `eslint`, `globals`, `esbuild`, `jsonata`, `yaml`, and the AWS clients that only the scripts in `infra/` need | They are for development. |
 | Folders `test/`, `scripts/`, `fixtures/` | Code for tests and development. |
 | `packages/backend/src/local/` | Its sign-in is not a real one, and its workflow ends with the process. The package does not export it either. |
 | `createInMemoryTable` (only in `packages/backend/src`) | The data would be lost. |
@@ -88,18 +88,19 @@ Some code must never be deployed: tests, scripts, the local backend and the tabl
 - `packages/backend/src/local/`, tests and scripts are exempt from it, but keep the boundary of their module.
 - A package or folder for development that is added later must be added to the two lists at the top of `eslint.config.js`.
 - `packages/backend/test/unit/developmentBoundary.test.js` checks the rules in both directions: what they must refuse, and the runtime dependencies that they must allow. It also checks that every package declares exactly the packages that its source imports.
+- `npm run build:lambda` checks the result: it fails if a bundle contains any of this code. For this, `packages/persistence` declares `"sideEffects": false`, so that esbuild can leave out the table in memory.
 
 ---
 
 ## 3. Monorepo & Planned Folder Structure
 
-As of M5, the repository contains:
+As of M6, the repository contains:
 - root configuration;
 - all workspace package manifests (`@shaadi/domain`, `@shaadi/validator`, `@shaadi/optimizer`, `@shaadi/persistence`, `@shaadi/backend`, `@shaadi/web`);
-- `infra/` and `e2e/` placeholders;
+- `infra/`, complete except for `amplify.yml` (M7), and an `e2e/` placeholder;
 - the complete `packages/domain`, `packages/validator`, `packages/optimizer`, `packages/persistence` and `packages/backend` implementations and test suites.
 
-`apps/web` contains a placeholder `src/index.js`, to be filled in M7. The AWS entry points and `infra/` follow in M6.
+`apps/web` contains a placeholder `src/index.js`, to be filled in M7.
 
 ```text
 shaadi-seating-solver/
@@ -193,16 +194,18 @@ shaadi-seating-solver/
 │   │   │   └── repositories/       # entityStore.js (shared CRUD parts), index.js and one file each for
 │   │   │                           # event, family, guest, relationship, table, plan, job, import, history
 │   │   └── test/
-│   │       ├── helpers/            # fixtures; fake DynamoDB HTTP endpoint for the real SDK client
+│   │       ├── helpers/            # fixtures; fake DynamoDB HTTP endpoint for the real SDK client;
+│   │       │                       # table definition; parts of one shared table (§13.4)
 │   │       ├── contract/           # one contract for table and repositories, run on both adapters
 │   │       ├── unit/               # SDK calls (aws-sdk-client-mock), batch writer, transactions, keys
 │   │       ├── property/           # both adapters answer random operations alike
-│   │       └── integration/        # the same contract on DynamoDB Local (optional, never run; see §13.4)
-│   └── backend/                    # M5 complete
+│   │       └── integration/        # the same contract on DynamoDB in AWS, and on DynamoDB Local (§13.4)
+│   └── backend/                    # M5 complete, AWS entry points M6
 │       ├── package.json
 │       ├── scripts/
 │       │   ├── dev-server.js       # npm run dev:backend
 │       │   ├── smoke.js            # npm run smoke:backend
+│       │   ├── smokeChecks.js      # its checks, shared with npm run smoke:aws
 │       │   └── measure-400.js      # npm run measure:backend
 │       ├── src/
 │       │   ├── index.js            # createApi, createWorkflowTasks, createEventCleanup, createLogger, ...
@@ -224,12 +227,14 @@ shaadi-seating-solver/
 │       │   │   │   └── taskHandlers.js   # the five workflow tasks, one function each
 │       │   │   └── async/
 │       │   │       └── cleanupEvent.js   # P1
+│       │   ├── aws/                # Lambda handlers (api, workflow, cleanup), ports, settings (M6)
 │       │   ├── utils/              # auth, capReport, httpResponse, ids, logger
 │       │   └── local/              # development only (§2.2): HTTP server, sign-in, workflow runner
 │       └── test/
 │           ├── helpers/            # test backend with reproducible IDs, small wedding
 │           ├── api/                # one file per group of routes
 │           ├── workflow/           # tasks, retries, outcome mapping
+│           ├── aws/                # ports and settings of src/aws
 │           ├── unit/
 │           ├── integration/        # planner workflow, 400 guests, local server, failing database calls
 │           └── property/           # random sequences of requests
@@ -257,11 +262,17 @@ shaadi-seating-solver/
 │       └── test/
 ├── e2e/                            # Playwright end-to-end tests
 └── infra/
-    ├── template.yaml               # AWS SAM: DynamoDB, Cognito, HTTP API, Lambdas, state machine
-    ├── samconfig.toml
-    ├── amplify.yml
-    └── statemachine/
-        └── optimization-workflow.asl.json
+    ├── template.yaml               # AWS SAM: DynamoDB, Cognito, HTTP API, Lambdas, state machine, roles
+    ├── samconfig.toml              # stack, region, tags
+    ├── bootstrap/
+    │   └── deployer.yaml           # deployment identity and permissions boundary (§11.4)
+    ├── statemachine/
+    │   └── optimization-workflow.asl.json
+    ├── scripts/                    # build-lambda, validate-policies, check-session, test-dynamodb-aws,
+    │   └── lib/                    # smoke-aws; bundling, template reader, identity check, measurements
+    ├── test/                       # template, IAM, state machine, bundles, application on replaced services
+    ├── amplify.yml                 # M7
+    └── dist/, .aws-sam/            # build output, not in Git
 ```
 
 Tailwind is configured through the Vite plugin/CSS entry of the Tailwind version chosen at scaffolding time (M2/M7); no `tailwind.config.js` is mandated.
@@ -459,7 +470,7 @@ Tailwind is configured through the Vite plugin/CSS entry of the Tailwind version
 - **Table**: `shaadi-seating-<stage>`; **billing** on-demand (`PAY_PER_REQUEST`); **PITR** enabled; default encryption at rest.
 - **Keys**: `PK` (S), `SK` (S). **One GSI**: `GSI1` (`GSI1PK`, `GSI1SK`) for listing an owner's events.
 
-**Status (M5)**: `packages/persistence` implements this section. Its DynamoDB adapter is tested with the real AWS SDK client, but only against test doubles: a fake HTTP endpoint that evaluates conditions, transactions, pages and limits, and `aws-sdk-client-mock`. **It has not run against a real DynamoDB.** That check is part of M6 (§13.4), and so is the table itself.
+**Status (M5)**: `packages/persistence` implements this section. Its DynamoDB adapter is tested with the real AWS SDK client, but only against test doubles: a fake HTTP endpoint that evaluates conditions, transactions, pages and limits, and `aws-sdk-client-mock`. **Since 2026-12-19 it is also verified against DynamoDB in AWS** (§13.4). The table is defined in `infra/template.yaml` and deployed.
 
 ### 5.1 Entity Keys
 
@@ -583,7 +594,7 @@ Partially imported data is visible only as ordinary entities; because `dataVersi
 
 ## 6. REST API Contracts (`/api/v1`)
 
-All routes except `GET /api/v1/health` require `Authorization: Bearer <Cognito JWT>`; every event-scoped route verifies `event.ownerId === callerSub` (`403` otherwise) and `event.status = ACTIVE` (`404` otherwise). Implemented in M5 (`createApi`); it has run locally only.
+All routes except `GET /api/v1/health` require `Authorization: Bearer <Cognito JWT>`; every event-scoped route verifies `event.ownerId === callerSub` (`403` otherwise) and `event.status = ACTIVE` (`404` otherwise). Implemented in M5 (`createApi`), deployed and verified in M6 (§13.5).
 
 ### 6.1 Error Envelope
 ```json
@@ -879,7 +890,7 @@ Seats are assigned per table, using the domain's `getTableSeatSlots`:
   - The real-seat `SP-05` stays within the bound above.
 
 ### 8.8 Performance at ~400 Guests / 48 Tables (measured in M4, local)
-- **Environment**: Node `v24.16.0`, Windows 11, Intel i5-1340P, default budgets. Sample wedding: 440 guests (400 confirmed), 48 tables, 69 families, 141 relationships. Not yet measured on Lambda (M6).
+- **Environment**: Node `v24.16.0`, Windows 11, Intel i5-1340P, default budgets. Sample wedding: 440 guests (400 confirmed), 48 tables, 69 families, 141 relationships. Times on Lambda are in §10.5.
 - **`FULL`**, 10 seeds:
   - solver compute: median `290.1 ms`, p95 `321.9 ms`;
   - iterations: 424 461–450 000;
@@ -1041,29 +1052,52 @@ Client preview via `validateAdjustment` → `POST /adjustments { ..., planVersio
 
 All plans were complete and without a violation (`FULL` score median `73.54`); at least `98.99%` of the unaffected guests kept their table. The process used at most `219 MiB`.
 
-**For M6**: the batches of an import or of a staged plan are written one after the other, so their 29 and 16 requests add up with DynamoDB's latency. A query of 440 guests fits one page of 1 MB.
+**On AWS**: the batches of an import or of a staged plan are written one after the other, so their 29 and 16 requests add up with DynamoDB's latency. A query of 440 guests fits one page of 1 MB.
+
+### 10.5 Performance on AWS with 400 Guests (measured in M6)
+
+`npm run smoke:aws -- --rounds=10` on 2026-12-19, region `ap-south-1`, Lambda sizes as in §11.1. Each round creates an event, imports the sample wedding, runs a `FULL` job with activation, changes 9 RSVPs and runs an `INCREMENTAL` job with activation. All plans were complete and without a violation. These are measurements of the deployed services; do not mix them with the local ones in §8.8 and §10.4.
+
+| Job | Count | Request to stored result: median / p95 / max | Execution in Step Functions | Solver |
+| :--- | ---: | ---: | ---: | ---: |
+| `FULL` | 11 | `1217` / `1407` / `1407 ms` | `1406` / `1664` / `1664 ms` | `501` / `557` / `557 ms` |
+| `INCREMENTAL` | 12 | `824` / `1077` / `1077 ms` | `1057` / `1363` / `1363 ms` | `65` / `94` / `94 ms` |
+| `FULL`, four jobs at once | 4 | `1881` / `3308` / `3308 ms` | `1860` / `3337` / `3337 ms` | `519` / `746` / `746 ms` |
+
+- An execution ends a little after the job: the result is stored before the last task returns. With so few jobs, p95 is the slowest one.
+- **After a pause** (first run after the deployment, every function starting cold): one `FULL` execution took `2238 ms` with `642 ms` in the solver.
+- **States**, median: `LoadAndCheckFeasibility` `194 ms`, `OptimizeAndStagePlan` `407 ms` (both modes together), `VerifyStagedPlan` `148 ms`, `FinalizeJob` `277 ms`. Every job has 6 state transitions and at most `247` bytes between two states.
+- **Lambda**: cold starts add `197`–`339 ms`. At most `204 MB` of memory are used, so the sizes are chosen for computing power, not for memory. The API function needs `21 ms` per request (median of 298).
+- **API**, as seen from the development computer, so with the way over the internet: median `68`–`425 ms` by route, for example the sample import `425 ms` and the active plan with 400 seats `223 ms` (p95 `505 ms`). The slowest request of both runs took `1017 ms` (cold start); the target is p95 below `3 s`.
+
+Compared with §10.4, a job spends most of its time on the way between the services: for `FULL`, the solver is less than half of it.
 
 ---
 
 ## 11. AWS Infrastructure Architecture (`infra/`)
 
+**Status (M6, 2026-12-19)**: everything in this section except Amplify is implemented in `infra/`, deployed and verified on AWS (§13.5). Region `ap-south-1`, stack `shaadi-seating-solver-dev`, stage `dev`.
+
 ### 11.1 Compute and Services
+
+All names begin with `shaadi-seating-dev`. Tags: `Project: ShaadiSeatingSolver`, `Environment: development`, `ManagedBy: SAM`.
 
 | Resource | Configuration | Notes |
 | :--- | :--- | :--- |
-| **Lambda runtime** | `nodejs24.x`, `arm64`, ESM, bundled with esbuild (SAM `BuildMethod: esbuild`) | `nodejs24.x` verified as supported (deprecation listed as 2028-04-30). `nodejs26.x` is also available; staying on 24.x per project decision — revisit after the hackathon. |
-| `ApiFunction` | 512 MB, timeout **20 s** | Single HTTP router. Kept well under the 30 s HTTP API integration limit. |
-| `LoadAndCheckFeasibilityFunction` | 512 MB, 30 s | |
+| **Lambda runtime** | `nodejs24.x`, `arm64`, ESM, bundled by `infra/scripts/build-lambda.js` with esbuild (`ADR-019`); SAM only packages the bundles (`SkipBuild`) | `nodejs24.x` verified as supported (deprecation listed as 2028-04-30). `nodejs26.x` is also available; staying on 24.x per project decision — revisit after the hackathon. |
+| `ApiFunction` | 512 MB, timeout **20 s** | Single HTTP router, bundle `api`. Kept well under the 30 s HTTP API integration limit. |
+| `LoadAndCheckFeasibilityFunction` | 512 MB, 30 s | The five workflow functions share the bundle `workflow`, each with its own handler, memory, time limit and role. |
 | `OptimizeAndStagePlanFunction` | **1 769 MB** (= 1 vCPU), timeout **120 s** | Solver is single-threaded, so more than 1 vCPU gives no benefit; 1 769 MB is the documented one-vCPU point. Covers 60 s safety timeout + staging writes. Adjust after benchmarking. |
 | `VerifyStagedPlanFunction` | 1 024 MB, 60 s | |
-| `FinalizeJobFunction`, `MarkJobFailedFunction` | 256 MB, 15 s | |
-| `CleanupEventFunction` (`P1`) | 512 MB, 300 s, async invoke | |
-| **API Gateway** | HTTP API, Cognito JWT authorizer, CORS for the Amplify domain + `http://localhost:5173` | |
+| `FinalizeJobFunction` | 512 MB, 30 s | *(M6: was 256 MB, 15 s)* With `activateOnSuccess` it validates the complete plan again. |
+| `MarkJobFailedFunction` | 256 MB, 30 s | *(M6: was 15 s)* Nothing else would end the job, so it gets more time. |
+| `CleanupEventFunction` (`P1`) | 512 MB, 300 s, async invoke | Bundle `cleanup`. Lambda repeats a failed run twice. |
+| **API Gateway** | HTTP API, stage `$default`, Cognito JWT authorizer on every route except `GET /api/v1/health`; CORS for `http://localhost:5173` and the address in the parameter `WebAppOrigin` (the Amplify domain in M7); at most 25 requests per second, burst 50 | One route per method (`/api/v1/{proxy+}`); the 46 routes are known only to the router (`ADR-021`). Differences to the local backend: API Gateway itself answers `401` as `{"message":"Unauthorized"}`, and a method that no route knows with `404`. |
 | **Step Functions** | `OptimizationWorkflow`, **Standard** type | Execution name = `jobId` (duplicate starts fail with `ExecutionAlreadyExists` instead of running twice). |
-| **DynamoDB** | §5 | |
-| **Cognito** | User Pool + public app client (no secret), email sign-in | |
+| **DynamoDB** | §5; deletion protection, PITR, `DeletionPolicy` and `UpdateReplacePolicy` `Retain` | No deployment can delete or replace the data. |
+| **Cognito** | User Pool (tier Lite) + public app client (no secret), email sign-in, passwords of at least 12 characters, access token 60 min; `Retain` and deletion protection | Sign-up by visitors is off (`AllowSelfSignUp`). The web app uses SRP. `ADMIN_USER_PASSWORD_AUTH` needs AWS credentials and serves the deployed smoke test. |
 | **Amplify Hosting** | Builds `apps/web` with `amplify.yml`; env vars `VITE_API_URL`, `VITE_USER_POOL_ID`, `VITE_USER_POOL_CLIENT_ID` from SAM outputs | Needs a hosted Git remote (`OD-06`). |
-| **CloudWatch Logs** | 30-day retention, structured JSON | |
+| **CloudWatch Logs** | 30-day retention, structured JSON | Four groups: API function, all workflow tasks together, cleanup, API access log (no names or tokens). |
 
 ### 11.2 Verified AWS Service Limits & Design Margins
 
@@ -1090,46 +1124,108 @@ Verified against official AWS documentation on 2026-12-17/18 (see the Task 2 ent
   - `LoadAndCheckFeasibility` → `{ "check": "FEASIBLE"|"INFEASIBLE"|"INVALID_INPUT", "inputDataVersion" }`
   - `OptimizeAndStagePlan` → `{ "solve": "STAGED"|"NO_SOLUTION_FOUND"|"INFEASIBLE"|"INVALID_INPUT", "planId"?, "assignmentCount"? }`
   - `VerifyStagedPlan` → `{ "verify": "VERIFIED"|"INPUT_CHANGED"|"INVALID" }` — `VERIFIED`: complete and valid against current data (plan `DRAFT`, flagged stale if `dataVersion` moved on); `INPUT_CHANGED`: data changed during the run and the plan is no longer valid; `INVALID`: incomplete or invalid although data did not change (an optimizer/persistence bug). The latter two set the plan `ABANDONED`.
-  - Each task's result is merged with `ResultSelector`/`ResultPath` so only these fields (from `$.Payload`) are carried forward.
-- **Retries**: every Lambda task retries `Lambda.ServiceException`, `Lambda.AWSLambdaException`, `Lambda.SdkClientException`, `Lambda.TooManyRequestsException` (interval 2 s, backoff 2.0, max 3 attempts). **M6 must add `PartialWriteError`** to this list: it means that not all seats of a plan could be written, and repeating the task completes them. The local runner already does so. Handlers are **idempotent**: deterministic `planId`, conditional status transitions that accept "already in target state", deterministic assignment keys.
-- **Failure handling**: `Catch States.ALL` on every task → `MarkJobFailed` (records `errorCode` `WORKFLOW_TASK_FAILED`, or `WORKFLOW_TIMEOUT` for `States.Timeout`; sets any `STAGING` plan to `ABANDONED`) → `Fail` state. `FinalizeJob` maps business outcomes: `INVALID_INPUT`, `INFEASIBLE`, `NO_SOLUTION_FOUND`, `SUCCEEDED`, or `FAILED` with `errorCode` `INPUT_CHANGED_DURING_RUN` / `VERIFICATION_FAILED`.
-- **Status in M5**: all five tasks are implemented and tested (`createWorkflowTasks`). `backend/src/local/localWorkflow.js` runs them with the transitions above, in one process. The state machine definition itself follows in M6. Until then `executionArn` is `null`.
+  - Each task's result (`$states.result.Payload`) is merged into the state with a JSONata `Output` (`ADR-020`), so only these fields are carried forward.
+- **Retries**: every Lambda task retries `Lambda.ServiceException`, `Lambda.AWSLambdaException`, `Lambda.SdkClientException`, `Lambda.TooManyRequestsException` (interval 2 s, backoff 2.0, at most 3 repetitions, jitter). `OptimizeAndStagePlan` also repeats a `PartialWriteError` after 2 s and 4 s: it means that not all seats of a plan could be written, and repeating the task completes them. `MarkJobFailed` repeats after every error, up to 4 times. Handlers are **idempotent**: deterministic `planId`, conditional status transitions that accept "already in target state", deterministic assignment keys.
+- **Time limits**: every task state waits 15 s longer than its function may run. The execution as a whole has no limit, because such a limit would end it without `MarkJobFailed`. Lambda reports its own time limit as `Sandbox.Timedout`; the workflow passes it on as `States.Timeout`.
+- **Failure handling**: `Catch States.ALL` on every other task → `MarkJobFailed` (records `errorCode` `WORKFLOW_TASK_FAILED`, or `WORKFLOW_TIMEOUT` for `States.Timeout`; sets any `STAGING` plan to `ABANDONED`) → `Fail` state. Only the name of an error enters the state, never its message, which could quote guest data. `FinalizeJob` maps business outcomes: `INVALID_INPUT`, `INFEASIBLE`, `NO_SOLUTION_FOUND`, `SUCCEEDED`, or `FAILED` with `errorCode` `INPUT_CHANGED_DURING_RUN` / `VERIFICATION_FAILED`.
+- **Status in M6**: the definition is `infra/statemachine/optimization-workflow.asl.json`. `infra/test/workflow.test.js` runs it with an interpreter and compares every call, retry and result with `backend/src/local/localWorkflow.js`. On 2026-12-19 the definition also ran in Step Functions: 36 executions succeeded, and one broke off through `MarkJobFailed` as intended, because its event was deleted during the job. `executionArn` stays `null`, because it follows from the job ID: the execution has the same name.
+- **Known gap**: if somebody stops an execution by hand, no state runs any more and the job stays unfinished.
 - **Start failures**: if `StartExecution` fails after the job item was written, the API marks the job `FAILED` (`WORKFLOW_START_FAILED`) and returns `500`.
 - **Why Step Functions is meaningful here**: it orchestrates validation → branching on feasibility → compute → verification → finalization, isolates the heavy compute from the 30 s API path, provides per-step retries, and gives an auditable execution history per job (useful in the demo video).
 
 ### 11.4 IAM (least privilege)
 
-DynamoDB transactions are authorized on their **underlying item actions** (verified): `PutItem`, `UpdateItem`, `DeleteItem`, and `ConditionCheckItem` for `ConditionCheck` actions; no separate "transact" permission is relied on.
+DynamoDB transactions are authorized on their **underlying item actions** (verified): `PutItem`, `UpdateItem`, `DeleteItem`, and `ConditionCheckItem` for `ConditionCheck` actions; no separate "transact" permission is relied on. IAM has no action `dynamodb:TransactWriteItems`; a policy that names it is invalid.
 
 | Principal | Permissions |
 | :--- | :--- |
 | `ApiFunction` | `dynamodb:GetItem, Query, PutItem, UpdateItem, DeleteItem, ConditionCheckItem, BatchWriteItem` on the table; `dynamodb:Query` on `GSI1`; `states:StartExecution` on `OptimizationWorkflow`; `lambda:InvokeFunction` on `CleanupEventFunction` (`P1`). |
 | Workflow task functions | `GetItem, Query, PutItem, UpdateItem, ConditionCheckItem` (+ `BatchWriteItem` for `OptimizeAndStagePlan` and `MarkJobFailed`) on the table only. |
 | `CleanupEventFunction` | `GetItem, Query, BatchWriteItem` on the table. |
-| State machine role | `lambda:InvokeFunction` on the five workflow functions only; CloudWatch Logs delivery if execution logging is enabled. |
+| State machine role | `lambda:InvokeFunction` on the five workflow functions only. Only state machines of this project in this account can use the role. Execution logging is off: the execution history (90 days) already has every step. |
+
+In `template.yaml` these are five roles: `ApiFunctionRole`, `WorkflowTaskRole`, `PlanWriterRole` (the two tasks with `BatchWriteItem`), `CleanupFunctionRole` and `OptimizationWorkflowRole`. Each function role may also write into its own log group. No role has a wildcard in an action or, except for the streams of its log group, in a resource.
+
+**Deployment identity** (`ADR-022`, `infra/bootstrap/deployer.yaml`, stack `shaadi-seating-dev-identity`). The account owner creates it once ([PROJECT_CONTEXT.md §7](./PROJECT_CONTEXT.md#aws-deployment-identity)). The IAM user `shaadi-seating-dev-deployer` has no access key and signs in with `aws login`.
+
+| Policy | Allows |
+| :--- | :--- |
+| `SignInLocalDevelopmentAccess` (AWS managed) | Temporary credentials through `aws login`. |
+| `…-deploy-stack` | The stacks `shaadi-seating-solver-dev` and `aws-sam-cli-managed-default` (without deleting them). The bucket of the SAM CLI, and in it only the objects under `shaadi-seating-solver-dev/`. The roles `shaadi-seating-solver-dev-*`: creating, changing and deleting them only with the boundary, with inline policies only, and passing them only to Lambda and Step Functions. |
+| `…-deploy-services` | Creating and changing the functions, state machine, log groups and table of this project by name, and its HTTP API and user pool by tag (below). Deleting the table or a user pool is denied. |
+| `…-test` | Creating, using and deleting tables `shaadi-contract-test-*`; reading the application table and executions; creating and deleting test users in the user pool with the project tag. |
+
+**Permissions boundary** `shaadi-seating-dev-boundary`: the most that any role of the application can do. The deployer may write roles, so without this limit it could give itself more permissions through one of them. It cannot change the boundary, its own policies or other users.
+
+**HTTP API and user pool.** Both get a random ID, so their policies cannot name them. `template.yaml` gives them the tag `Project=ShaadiSeatingSolver`, and the deployer is limited like this:
+
+| Operation | Condition |
+| :--- | :--- |
+| Change or delete an API or its stages; change a user pool or its clients; manage test users | The resource has the tag (`aws:ResourceTag/Project`) |
+| Create a user pool or a stage | Only through CloudFormation (`aws:CalledViaFirst`), and with the tag in the request (`aws:RequestTag/Project`) |
+| Create an API; tag an API, a new stage or a user pool | Only through CloudFormation |
+| Read HTTP APIs | All in the region: after a deletion there is no tag to look at |
+
+Without the second and third row, the deployer could put the tag on a resource of another project with a direct call and then change it. AWS documents only for REST APIs that child resources inherit tags, so creating a stage does not rely on that. Two stages of this project in one account would share the tag; a second stage needs a tag of its own.
+
+**`apigateway:TagResource`**: API Gateway asks for this action when a stage is created with tags (found by the first deployment). The Service Authorization Reference does not list it, and IAM Access Analyzer and `cfn-lint` (`W3037`) call it unknown. `validate-policies.js` names this one finding as known; every other finding still fails the check.
+
+**Actions on all resources** (`*`):
+
+| Action | Why |
+| :--- | :--- |
+| `logs:…LogDelivery` (5 actions), `PutResourcePolicy`, `DescribeResourcePolicies`, `DescribeLogGroups`, `DescribeIndexPolicies` | Needed to create log groups and for the access log of the HTTP API. AWS offers no resource level for them. `PutResourcePolicy` is the only one that could affect other log groups. |
+| `cognito-idp:CreateUserPool` | A new pool has no ID yet. Limited by the conditions above. |
+| `cloudformation:ValidateTemplate`, `GetTemplateSummary`, `states:ValidateStateMachineDefinition`, `access-analyzer:ValidatePolicy` | They check a text and change nothing. |
+| `dynamodb:ListTables` | Finds test tables that were left over. It shows names only. |
+
+**Checks**
+- `infra/test/permissions.test.js` decides 52 requests of the deployer like IAM does: what a deployment needs is allowed, and resources of other projects, roles without the boundary and deleting data are refused. `infra/test/application.test.js` runs the 400-guest workflow with exactly the DynamoDB permissions of each role.
+- `infra/test/template.test.js` checks that the roles stay inside the boundary and that the deployer has no way to more permissions.
+- `npm run aws:validate-policies` sends every policy to IAM Access Analyzer. No error and no security warning (2026-12-19), apart from the known finding above.
+- Whether the permissions are **sufficient** shows only the deployment. They are, since `apigateway:TagResource` was added: the stack was created completely on 2026-12-19, the API was changed, and both tests in AWS ran with this identity. Changing other resources later may still need something that has not been tried.
 
 ### 11.5 AWS Console vs. AWS CLI / SAM CLI Responsibilities
 
 | Task | Where | Notes |
 | :--- | :--- | :--- |
 | Account setup, billing alarm / AWS Budget, enable region | **Console** | One-time, by the account owner. |
-| CLI credentials (IAM Identity Center/SSO or IAM user) | **Console** + `aws configure sso` / `aws configure` | Never commit credentials. |
-| Validate, build and deploy backend stack (DynamoDB, Cognito, HTTP API, Lambdas, state machine, log groups, IAM) | **SAM CLI**: `sam validate --lint`, `sam build`, `sam deploy --guided` (first time) then `sam deploy` | Infrastructure is never created by hand in the console. |
-| Local handler testing | **SAM CLI**: `sam local invoke`, `sam local start-api` | Step Functions workflow is tested against a deployed dev stack. |
+| Deployment identity | **AWS CLI** (stack `shaadi-seating-dev-identity`), **Console** (password, MFA), then `aws login` | Once, by the account owner ([PROJECT_CONTEXT.md §7](./PROJECT_CONTEXT.md#aws-deployment-identity)). No access keys, and never the root user for deployments. |
+| Validate, build and deploy backend stack (DynamoDB, Cognito, HTTP API, Lambdas, state machine, log groups, IAM) | **npm scripts** around the SAM CLI: `aws:validate`, `aws:build`, `aws:deploy` | Infrastructure is never created by hand in the console. The scripts refuse the root user and other regions. |
+| Local handler testing | `npm test`, `npm run smoke:backend` | `sam local` needs Docker, which this project does not use. |
 | Run/inspect a workflow execution | **AWS CLI** `aws stepfunctions start-execution` / `describe-execution`; **Console** for the visual execution graph | Console graph is useful for the demo video. |
 | Logs | `sam logs --tail` or **Console** (CloudWatch) | |
 | Create demo user | **AWS CLI** `aws cognito-idp admin-create-user` or app sign-up | |
 | Amplify Hosting app + Git connection + env vars | **Console** (Amplify) | Needs a hosted Git remote and repository authorization. Build settings come from `infra/amplify.yml`. |
-| Teardown | **SAM CLI** `sam delete`; Amplify app deleted in **Console** | |
+| Teardown | **Account owner**: `sam delete` in `infra/`; Amplify app deleted in **Console** | The table and the user pool stay. Delete them by hand, after switching off their deletion protection, only if their data is not needed any more. |
+
+### 11.6 Resources and Cost
+
+Every service is paid by use; there is no EC2, NAT gateway, VPC or provisioned concurrency. **The stack is not free.** Idle, it still costs the storage of data, backups and logs.
+
+| Resource (logical name) | Purpose | What costs money | Data |
+| :--- | :--- | :--- | :--- |
+| `DataTable` | All weddings (§5) | Requests, storage, backups (PITR) | **Persistent** |
+| `UserPool` | Accounts | Monthly active users beyond the free allowance | **Persistent** |
+| `HttpApi` | Public API | Requests | — |
+| 7 functions | API, workflow, cleanup | Requests and computing time by memory | — |
+| `OptimizationWorkflow` | Jobs | State transitions: 6 states for a job that succeeds | History, 90 days |
+| 4 log groups | Logs | Written and stored volume | 30 days |
+| Bucket `aws-sam-cli-managed-default-*` | Uploads of the SAM CLI | Storage | Old bundles; may be emptied |
+| Table `shaadi-contract-test-*` | Only during `npm run test:dynamodb-aws` | Requests | Temporary, deleted by the script |
+
+**Bounds**: the request limit of the API, the time limits of the functions, and the concurrency limit of the account (10 for the new account, read on 2026-12-18). The functions reserve no concurrency, because this would take it from the others; the workflow repeats calls that were throttled. An AWS Budget with an alarm is recommended and is set up by the account owner.
 
 ---
 
 ## 12. Security Architecture
 
-- **Authentication**: Cognito JWT verified by the HTTP API authorizer before Lambda runs. Without verified claims the API answers `401`, so a deployment without the authorizer is closed, not open. The local backend uses fixed tokens instead (§2.2); Cognito follows in M6.
+- **Authentication**: Cognito JWT verified by the HTTP API authorizer before Lambda runs. Without verified claims the API answers `401`, so a deployment without the authorizer is closed, not open. The local backend uses fixed tokens instead (§2.2).
 - **Authorization**: `callerSub` from `requestContext.authorizer.jwt.claims.sub`; every event-scoped operation loads the event and checks `ownerId`.
 - **Input validation**: request schemas, size limits (import ≤ 1 MB, batch RSVP ≤ 50), `IV-*` rules, budget clamping.
-- **Least-privilege IAM** (§11.4); no wildcard resources except where a service requires it.
+- **Least-privilege IAM** (§11.4); no wildcard resources except where a service requires it. The deployment identity cannot extend its own permissions.
+- **No long-lived credentials**: AWS access is by `aws login` (temporary) and execution roles. The scripts refuse the root user and print neither account ID nor user name.
+- **Internal routes**: the workflow tasks and the cleanup are functions without a public address. Only the state machine and `ApiFunction` may call them.
 - **Data protection**: TLS in transit; DynamoDB encryption at rest; no secrets in the repo (Cognito pool/client IDs are public configuration). Guest names and dietary notes are personal data: logs and history entries contain IDs, never names or notes. The logger drops fields that are not on its list (tested with the sample wedding).
 
 ---
@@ -1138,9 +1234,9 @@ DynamoDB transactions are authorized on their **underlying item actions** (verif
 
 > **Verification policy**: tests are reported as passing only after they have actually been executed against implemented code.
 >
-> As of M5, Layers 1–7 and 9–11 are implemented and passing (`63` files, `890` tests: domain `47`, validator `54`, optimizer `158`, persistence `269`, backend `362`). Layer 10 has only met test doubles; the check against the actual DynamoDB service is deferred to M6 (§13.4). Layer 8 was run locally with `npm run bench:optimizer`; the Lambda repeat is planned for M6. Layers 12–14 remain planned for M6–M8.
+> As of M6, Layers 1–7, 9–11 and the local part of 13 are implemented and passing (`71` files, `1112` tests: domain `47`, validator `54`, optimizer `158`, persistence `375`, backend `371`, infra `107`). Layer 10 also passes against DynamoDB in AWS (§13.4). The deployed part of Layer 13 passes too (§13.5). Layer 8 was run locally with `npm run bench:optimizer`. Layers 12 and 14 remain planned for M7 and M8.
 
-Installed: ESLint 10 (`eslint`, `@eslint/js`, `globals`), Vitest 5 (`vitest`), `fast-check` (`^5.0.1`), `aws-sdk-client-mock` (`^4.1.0`, M5). Planned: React Testing Library + jsdom (M7), Playwright (M8).
+Installed: ESLint 10 (`eslint`, `@eslint/js`, `globals`), Vitest 5 (`vitest`), `fast-check` (`^5.0.1`), `aws-sdk-client-mock` (`^4.1.0`, M5), `jsonata` and `yaml` (M6, to run the state machine and read the template). Planned: React Testing Library + jsdom (M7), Playwright (M8).
 
 **Always `await fc.assert(...)`** in an `async` test: in `fast-check` 5 it returns a promise, even for synchronous properties. Without the `await`, a failing property becomes an unhandled rejection: the run still exits with code `1`, but the test itself is listed as passed. ESLint enforces the `await` in every JavaScript file, also for `fc.sample` and `fc.statistics`. It recognises the calls by the name `fc`, so it also requires the import form `import * as fc from 'fast-check'`.
 
@@ -1171,7 +1267,7 @@ Optimizer test files (M4):
 | 10 | **DynamoDB repository** | Vitest, fast-check, `aws-sdk-client-mock`; the actual DynamoDB service in M6 (§13.4) | One contract for the table port and all repositories, run on the in-memory table and on the DynamoDB adapter (real SDK client, fake HTTP endpoint): conditions, `409` mapping, transactions (all or nothing, ≤ 100 actions, no duplicate items), pages, snapshot consistency, staged plans (`STAGING → DRAFT → ACTIVE`, `ABANDONED` never activatable), import resume, purge. Property-based: both adapters answer random sequences of operations alike. Unit: the exact SDK requests, batch writer chunking, `UnprocessedItems` retry and backoff with an injected clock, failure reporting. | M5, M6 |
 | 11 | **Backend integration** | Vitest, fast-check (in-memory table, in-process workflow) | Every route with `401`, `403` and `404`; validation errors (`400`/`422`) that write nothing; batch RSVP atomicity (`AC-07`); import idempotency and resume (`AC-10`); activation checks (`AC-09`); tasks: repetition, outcome mapping, payload size (`AC-11`), failures during staging (`AC-08`). **Fault injection**: each single database call of an operation fails in turn, once before and once after it took effect; the result is always complete or unchanged, and never a false success. The planner's workflow from an empty event to a manual adjustment, also on the DynamoDB adapter. The 400-guest wedding. Property-based: random sequences of requests keep the event consistent. Local server over HTTP. | M5 |
 | 12 | **Frontend component** | Vitest + RTL | Table card occupancy/zone/wheelchair badges (icon + text), filters, feasibility banner per outcome status, job polling states, import dialog errors, diff summary; accessibility queries by role/label. | M7 |
-| 13 | **AWS integration** | Script/Vitest against a deployed **dev** stack | `sam validate --lint`; authenticated CRUD; import sample wedding; run optimization end-to-end through Step Functions; verify terminal status, DynamoDB items, CloudWatch logs; deliberately infeasible event → `INFEASIBLE`; measure deployed timings. | M6 |
+| 13 | **AWS integration** | Local: Vitest (`infra/test`), SAM CLI, IAM Access Analyzer. Deployed: `npm run smoke:aws` | Local: template rules (data protection, routes, roles, boundary, retention, tags), the state machine against the local runner, the bundles as Lambda loads them, the whole application on replaced services, the identity check. Deployed: `sam validate --lint`; authenticated CRUD; import sample wedding; run optimization end-to-end through Step Functions; verify terminal status, DynamoDB items, CloudWatch logs; deliberately infeasible event → `INFEASIBLE`; measure deployed timings. | M6 |
 | 14 | **End-to-end** | Playwright | Sign in → create event → load sample wedding → optimize → dashboard shows 400 seated → confirm a late family → incremental re-optimize → activate → verify diff. This flow is also the demo-video script (`DR-03`). | M8 |
 
 ### 13.1 Debugging Protocol
@@ -1199,23 +1295,36 @@ The seating depends on the entity IDs, because the optimizer sorts its input by 
 
 ### 13.3 Smoke Test
 
-`npm run smoke:backend` starts `dev-server.js` as a developer would, on a free port, and works through the API over HTTP: 19 steps on an empty server (sign-in, access, validation, all record types, job, activation, late RSVP, re-optimization, locks, moves, history, infeasible event, deletion) and 6 steps with the sample wedding. It needs no preparation, stops its servers and exits with `1` on the first difference of a part.
+`npm run smoke:backend` starts `dev-server.js` as a developer would, on a free port, and works through the API over HTTP: 19 steps on an empty server (sign-in, access, validation, all record types, job, activation, late RSVP, re-optimization, locks, moves, history, infeasible event, deletion) and 8 steps with the sample wedding (complete plan, RSVP changes, incremental plan, difference, swap by hand, activation of a stale plan). The checks are in `smokeChecks.js`, because `npm run smoke:aws` asks the deployed backend the same questions (§13.5). It needs no preparation, stops its servers and exits with `1` on the first difference of a part.
 
 ### 13.4 DynamoDB Verification in M6
 
-**Decision (project owner, 2026-12-18)**: the DynamoDB adapter is verified in M6 against the **actual DynamoDB service**, through the AWS SDK, on a **temporary development table** in the project's AWS account. Docker, Java and DynamoDB Local are not installed. Until then, the adapter counts as unverified.
+**Decision (project owner, 2026-12-18)**: the DynamoDB adapter is verified in M6 against the **actual DynamoDB service**, through the AWS SDK, on a **temporary development table** in the project's AWS account. Docker, Java and DynamoDB Local are not installed.
 
 - **Scope**: the repository contract (`packages/persistence/test/contract/`) that both adapters already pass locally: conditions, transactions, pages, snapshots, staged plans, import and deletion.
 - **When**: first in M6, before the application is deployed on the adapter.
 - **Table**: keys, GSI and on-demand billing as in §5, with a name that cannot be confused with an application table. It holds generated test data only and is deleted after the check.
 - **Credentials**: from the default chain of the AWS SDK (for example an AWS CLI profile), never from a file in the repository.
 
-**The existing entry point cannot do this yet.** `test/integration/dynamoDbLocal.test.js` accepts only an endpoint on this computer, on purpose, and creates a table for every test. M6 therefore needs:
-1. an entry point of its own that must be started explicitly, so that `npm test` never reaches AWS;
-2. one shared table, with data that is separate or removed between tests, because the contract uses the same event ID in every test;
-3. waiting for the event list in the tests, because `GSI1` is eventually consistent.
+**Status: passed** on 2026-12-19: all 110 tests of `npm run test:dynamodb-aws` in `ap-south-1`, in 145 s from the development computer, without a change to the adapter. The table was deleted afterwards. How it works:
+1. `infra/scripts/test-dynamodb-aws.js` checks the identity and region, creates the table `shaadi-contract-test-<random>`, waits until it is active, runs the tests and deletes this one table, also after a failure or Ctrl+C. `npm test` never reaches AWS: the Vitest project exists only with the name of such a table.
+2. All tests share the table. `createTablePart` (`test/helpers/sharedTable.js`) puts a prefix before the partition keys, so that each test sees an empty table. The whole contract also runs through it in `npm test`, on the fake endpoint.
+3. `GSI1` follows the table with a delay. Before a query on the index, `createTablePart` waits until the index has the test's own writes.
+4. Besides the contract, `dynamoDbAws.test.js` checks what no test double can show: the page limit of 1 MB, 100 actions in one transaction, ten simultaneous changes to one version, and a plan with 400 seats. DynamoDB cannot be told to leave requests unprocessed, so that part holds back requests itself.
 
 `npm run test:dynamodb-local` stays as an option for contributors who have DynamoDB Local. It is not part of the plan and has never been run.
+
+### 13.5 Deployed Smoke Test
+
+**Status: passed** on 2026-12-19: 36 steps in the first run, 58 steps with `-- --rounds=10`. `npm run smoke:aws` (`infra/scripts/smoke-aws.js`) reads the outputs of the stack and needs nothing else.
+
+- **Sign-in**: creates two temporary Cognito users without sending mail; requests without a token or with a changed one must fail; CORS, for preflights and for real answers.
+- **API**: the checks of §13.3, with a new event and with the sample wedding, which here is imported, optimized and activated through the API.
+- **Behind the API**: reads the active plan from DynamoDB and validates it on this computer (`HC-01`..`HC-07`); every job must be one successful execution with small payloads.
+- **Failure**: deletes an event while its job runs. The execution must break off through `MarkJobFailed`, and no job, plan or seat may be left.
+- **Rounds** (only with `-- --rounds=N`): repeats the 400-guest workflow N times and then starts four jobs at once (§10.5).
+- **Measurements**: API times as seen from this computer, execution and state times, solver time, and the durations, cold starts and memory that Lambda reports. The last results are in §10.5.
+- **End**: deletes its events, waits until their records are gone, and deletes its users, also after a failure.
 
 ---
 
@@ -1255,11 +1364,28 @@ The seating depends on the entity IDs, because the optimizer sorts its input by 
 17. **ADR-017 — One set of repositories on a table port with two adapters** *(M5)*.
     - **Decision**: the repositories are written once, against a small port (`get`, `query`, `count`, `write`, `transact`, `batchWrite`) that knows conditions but no DynamoDB syntax. `dynamoTable.js` translates it for the AWS SDK; `inMemoryTable.js` evaluates it in memory.
     - **Why**: the plan was to have separate in-memory repositories for the service tests. They would have repeated every condition and transaction, and the tests would have proven nothing about the real ones. Now the tests run the code that will talk to DynamoDB, up to the last layer, and one contract and one property test compare the two adapters.
-    - **Trade-off**: the adapter must be verified against DynamoDB itself. So far it has only met test doubles written from the AWS documentation; a wrong assumption about DynamoDB could be in both. This check is done in M6 against the actual DynamoDB service, before the application relies on the adapter (§13.4).
+    - **Trade-off**: the adapter must be verified against DynamoDB itself. The test doubles are written from the AWS documentation, so a wrong assumption about DynamoDB could be in both. *(M6: verified against DynamoDB on 2026-12-19, §13.4.)*
 18. **ADR-018 — Activation never decides silently** *(M5, confirmed by the project owner on 2026-12-18)*.
     - **Decision**: a stale plan that is still valid is activated only with `acceptStale: true`, and an archived plan only with `restoreArchived: true`. A plan with violations cannot be activated at all.
     - **Why**: `AC-09` asks for `422` when a stale plan has become invalid, but leaves open what happens when it is still valid. Such a plan may be worse than a new one, and the planner should know. A double click or an old browser tab must not bring back an old plan.
     - **Trade-off**: one more confirmation in the UI (M7). Jobs with `activateOnSuccess` never accept a stale plan; it stays a draft.
+19. **ADR-019 — Own bundling with esbuild; SAM only packages** *(M6)*.
+    - **Decision**: `infra/scripts/build-lambda.js` makes three bundles (`api`, `workflow`, `cleanup`), and the functions use `SkipBuild`.
+    - **Why**: SAM's esbuild support installs the dependencies of one folder from the npm registry. The `@shaadi/*` packages exist only in this workspace. The own step also uses the versions of the lock file, keeps class names (Step Functions matches `PartialWriteError` by name) and can refuse development code.
+    - **Trade-off**: `sam build` alone is not enough; `npm run aws:build` does both steps.
+20. **ADR-020 — The state machine uses JSONata** *(M6)*.
+    - **Decision**: `QueryLanguage: JSONata`, with `Output` expressions instead of `ResultSelector` and `ResultPath`.
+    - **Why**: the results of the tasks are merged into one flat object, as in the local runner, so the tasks need no change. The same expressions run in the tests with the `jsonata` package.
+    - **Trade-off**: one more expression language in the project, in a handful of short expressions.
+21. **ADR-021 — API Gateway knows methods, the router knows routes** *(M6)*.
+    - **Decision**: one gateway route per method on `/api/v1/{proxy+}`, and one for the public health check.
+    - **Why**: the 46 routes stay defined once. With a route for `ANY`, the authorizer would also refuse the CORS preflights of the browser; without a route for `OPTIONS`, API Gateway answers them itself.
+    - **Trade-off**: unknown paths are known to be wrong only in the function, after sign-in. API Gateway's metrics are by method; the access log and the function log have the details.
+22. **ADR-022 — A deployment identity with a permissions boundary, never the root user** *(M6)*.
+    - **Decision**: the IAM user, its policies and the boundary are a separate stack that the account owner deploys once. Access is by `aws login`, without access keys. The scripts refuse the root user.
+    - **Why**: nothing can limit the root user. A deployer that can write roles is an administrator in disguise, unless every role it creates has a boundary it cannot change. With administrator permissions, a mistake in a script could reach things outside this project.
+    - **Trade-off**: one manual setup, and a new service in the template may need a new permission there first.
+    - **Audit (2026-12-19)**: the HTTP API and the user pool are limited by tag and by CloudFormation instead of being open for the whole region (§11.4).
 
 ---
 
@@ -1270,9 +1396,9 @@ The seating depends on the entity IDs, because the optimizer sorts its input by 
 | **M1** | Architecture & docs | Four authoritative documents; Task 2 independent review | **Completed** (review 2026-12-18) |
 | **M2** | Monorepo scaffolding & domain | npm workspaces, `eslint.config.js` boundaries, `vitest.config.js` projects, `packages/domain` (enums, models, IDs, `IV-*`, canonicalization, utilities, `generateSampleWedding`) + tests | **Completed** (2026-12-18) |
 | **M3** | Validator | `F1`–`F8`, `HC-01`..`HC-07` registry, `SP-01`..`SP-05` + normalization, `validatePlan`, `validateAdjustment` + unit/property tests | **Completed** (2026-12-18) |
-| **M4** | Optimizer | PRNG, state, constructive + repair, annealing (relocate/swap/family-block), seat assigner, re-optimizer, diff, explanations + determinism tests + 400-guest benchmark | **Completed** (2026-12-18; local benchmark, Lambda repeat in M6) |
-| **M5** | Persistence & backend | Repositories, batch writer, transactions, staged plans, import, services, HTTP router, Step Functions task handlers, local backend, smoke test, 400-guest measurement + tests | **Completed** (2026-12-18; local only, the DynamoDB adapter is not yet verified against DynamoDB) |
-| **M6** | AWS infrastructure | Lambda entry points that connect `createApi`, `createWorkflowTasks` and `createEventCleanup` with AWS; `template.yaml`, ASL definition, Cognito, IAM, `amplify.yml`; verification of the DynamoDB adapter on a temporary development table (§13.4); dev deployment; AWS integration tests | Not Started |
+| **M4** | Optimizer | PRNG, state, constructive + repair, annealing (relocate/swap/family-block), seat assigner, re-optimizer, diff, explanations + determinism tests + 400-guest benchmark | **Completed** (2026-12-18; local benchmark, times on Lambda in §10.5) |
+| **M5** | Persistence & backend | Repositories, batch writer, transactions, staged plans, import, services, HTTP router, Step Functions task handlers, local backend, smoke test, 400-guest measurement + tests | **Completed** (2026-12-18; verified on AWS in M6) |
+| **M6** | AWS infrastructure | Lambda entry points that connect `createApi`, `createWorkflowTasks` and `createEventCleanup` with AWS; `template.yaml`, ASL definition, Cognito, IAM, deployment identity; verification of the DynamoDB adapter on a temporary development table (§13.4); dev deployment; AWS integration tests. Amplify (`amplify.yml`) moved to M7, where there is something to host | **Completed** (2026-12-19): deployed to `ap-south-1`; DynamoDB adapter, API and 400-guest workflow verified on AWS and measured |
 | **M7** | Frontend | Auth, events, guests/families, tables/zones, import + sample wedding, dashboard, optimize/re-optimize, batch RSVP, activation, diff summary + component tests | Not Started |
 | **M8** | Integration & submission | E2E test, P1 items as time allows, writeup (`DR-02`), demo video (`DR-03`), public repo (`DR-01`) | Not Started |
 

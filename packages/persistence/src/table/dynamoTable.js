@@ -106,7 +106,7 @@ const TRANSACTION_MEMBER = { put: 'Put', update: 'Update', delete: 'Delete', che
 /**
  * The DynamoDB adapter of the `TableGateway` port (`ARCHITECTURE.md` §5). It owns every DynamoDB detail:
  * expressions, consistency flags, error names and collisions between transactions. It creates no table:
- * the table itself is infrastructure (M6).
+ * the table itself is in `infra/template.yaml`.
  *
  * @param {{
  *   documentClient: import('@aws-sdk/lib-dynamodb').DynamoDBDocumentClient,

@@ -910,3 +910,221 @@ Audited the repository and the four documents before M5 is committed. The M5 imp
 
 ### Next Milestone
 **M6 — AWS infrastructure**, starting with the DynamoDB verification. Not started.
+
+---
+
+## 2026-12-18 — M6: AWS Infrastructure, Local Part
+
+### Summary
+Everything that M6 needs in the repository is implemented and tested locally: the Lambda entry points, the SAM template, the state machine, the deployment identity, and the scripts that deploy and test in AWS. **Nothing was deployed, and nothing is verified on AWS.** The only AWS session on the development computer belongs to the root user of the account. The project owner decided that the root user must not deploy, so the work stopped before the first change in the cloud. M6 is **not complete**. M7 was not started, and nothing was committed or pushed.
+
+| Level | Status |
+| :--- | :--- |
+| Implemented locally | Entry points, template, workflow definition, identity stack, build, deployment and test scripts |
+| Tested locally | All of it, as far as possible without AWS: `npm test`, lint, local smoke test, `sam validate`, `sam build` |
+| Deployed to AWS | Nothing |
+| Verified against AWS services | Only the IAM policies, by IAM Access Analyzer, and the syntax of the identity template, by CloudFormation. Both calls only read. |
+
+### AWS Tooling and Identity
+- AWS CLI `2.44.3`, SAM CLI `1.175.0`; region `ap-south-1` (`OD-05` resolved).
+- The session came from `aws login` and is the **root user**. The root user has MFA and no access keys.
+- Read-only inventory of `ap-south-1`: no stacks, tables, functions, APIs, user pools or state machines; no IAM users. The Lambda concurrency limit of the account is 10.
+
+### Implementation
+- **Lambda entry points** (`packages/backend/src/aws`): `api.js`, `workflow.js` (five handlers) and `cleanup.js` connect the existing `createApi`, `createWorkflowTasks` and `createEventCleanup` with DynamoDB, Step Functions and Lambda. No service, route or optimizer code was changed.
+- **Template** (`infra/template.yaml`): table, user pool and client, HTTP API with JWT authorizer, 7 functions, state machine, 5 roles, 4 log groups.
+- **State machine** (`infra/statemachine/optimization-workflow.asl.json`): the five tasks, two choices, retries and `MarkJobFailed`.
+- **Deployment identity** (`infra/bootstrap/deployer.yaml`): IAM user without access keys, three project policies, and a permissions boundary for all roles of the application.
+- **Identity check** (`infra/scripts/lib/session.js`): the scripts that change something in AWS refuse the root user and every region but `ap-south-1`, and print no account data.
+- **`npm run test:dynamodb-aws`** and **`npm run smoke:aws`**: see [ARCHITECTURE.md §13.4](./ARCHITECTURE.md#134-dynamodb-verification-in-m6) and [§13.5](./ARCHITECTURE.md#135-deployed-smoke-test).
+- **Local smoke test**: its checks moved to `smokeChecks.js`, so that both smoke tests share them. Three steps are new (difference of two plans, swap by hand with 400 guests, activation of a stale plan); one repeated health check was removed.
+
+### Decisions
+- `ADR-019` own bundling with esbuild, `ADR-020` JSONata, `ADR-021` one gateway route per method, `ADR-022` deployment identity with a permissions boundary.
+- **Changed from the plan**: `FinalizeJobFunction` has 512 MB and 30 s instead of 256 MB and 15 s, because the activation validates the whole plan. `MarkJobFailedFunction` has 30 s instead of 15 s. `amplify.yml` moved to M7.
+- Visitors cannot sign up by themselves (`AllowSelfSignUp` is `false`).
+
+### Defects Found and Fixed During M6
+- **In-memory table in the bundles.** The first build contained `inMemoryTable.js`, because esbuild did not know that the module has no side effects. `packages/persistence` now declares it, and the build fails if development code is in a bundle.
+- **CORS origins as text.** With a parameter of type `CommaDelimitedList`, the local SAM translator wrote the origins into the API definition as a string, where API Gateway needs a list. Found by reading the generated definition; `sam validate` had accepted it. Now CloudFormation splits the text.
+- **Test interpreter.** It did not follow `Catch` in a state with `End`. The comparison with the local runner found this; the definition itself was right.
+
+### Files Created / Modified
+- Created: `infra/template.yaml`, `infra/samconfig.toml`, `infra/bootstrap/deployer.yaml`, `infra/statemachine/optimization-workflow.asl.json`, `infra/scripts/` (5 scripts, `lib/` with 4 modules), `infra/test/` (5 test files, 2 helpers), `packages/backend/src/aws/` (5 files), `packages/backend/test/aws/aws.test.js`, `packages/backend/scripts/smokeChecks.js`, and in `packages/persistence/test/`: `helpers/sharedTable.js`, `helpers/tableDefinition.js`, `contract/sharedTable.test.js`, `integration/dynamoDbAws.test.js`
+- Modified: `package.json`, `package-lock.json`, the manifests of `packages/backend` and `packages/persistence`, `eslint.config.js`, `vitest.config.js`, `packages/backend/scripts/smoke.js`, `packages/backend/test/unit/developmentBoundary.test.js`, `packages/persistence/test/integration/dynamoDbLocal.test.js` (shared table definition), comments in five source files that called M6 future work, and the four documents
+
+### Dependencies Added
+- `packages/backend`: `@aws-sdk/client-sfn`, `@aws-sdk/client-lambda`
+- Root, development only: `esbuild`, `jsonata`, `yaml`, `@aws-sdk/client-accessanalyzer`, `client-cloudformation`, `client-cloudwatch-logs`, `client-cognito-identity-provider`, `client-sts`
+- `npm install` reported 0 vulnerabilities.
+
+### Commands Executed & Real Results
+
+| Command | Result |
+| :--- | :--- |
+| `npm test` | Exit code `0`: **70 test files, 1052 tests passed**, none failed or skipped: domain 9 / 47, validator 8 / 54, optimizer 18 / 158, persistence 8 / 375, backend 22 / 371, infra 5 / 47 |
+| `npm run lint` | Exit code `0`, no errors or warnings |
+| `npm run smoke:backend` | Exit code `0`, 27 of 27 steps passed (local, data in memory) |
+| `npm run build:lambda` | Bundles: `api` 1489 KB, `workflow` 1170 KB, `cleanup` 1087 KB |
+| `npm run aws:validate` (`sam validate` with lint) | "is a valid SAM Template" |
+| `npm run aws:build` (`sam build`) | "Build Succeeded" |
+| `npm run aws:validate-policies` | 14 policies and trust policies: no error, no security warning. A deliberately wrong policy was reported, so the check works. |
+| `aws cloudformation validate-template` (`deployer.yaml`) | Valid; needs `CAPABILITY_NAMED_IAM` |
+| `node infra/scripts/test-dynamodb-aws.js` with the root session | Exit code `1`, refused before any change, as intended |
+| Tests of `dynamoDbAws.test.js` on the **fake** endpoint (one trial) | All passed except the 1 MB page limit, which the fake endpoint does not have |
+| `npm run test:dynamodb-aws`, `npm run aws:deploy`, `npm run smoke:aws` | **Not run in AWS** |
+
+There are no AWS measurements. All times in the documents are local.
+
+### Documentation Consistency Check
+- All four documents were updated; requirements, constraints and acceptance criteria did not change. New: [PROJECT_REQUIREMENTS.md §7.5](./PROJECT_REQUIREMENTS.md#75-verification-status--aws-level-m6), [ARCHITECTURE.md §11.6](./ARCHITECTURE.md#116-resources-and-cost) and §13.5, and the AWS part of [PROJECT_CONTEXT.md §7](./PROJECT_CONTEXT.md#aws-deployment-identity).
+
+### Known Issues & Limitations
+- **The DynamoDB adapter is still unverified** against DynamoDB, and the state machine has only run in an interpreter written from the documentation.
+- **The permissions of the deployer may be incomplete.** They are derived from the template and the documentation. The first deployment shows whether an action is missing; it is then added to `deployer.yaml`.
+- `smoke-aws.js` could only be checked in parts: its shared checks, its measurements and the identity check are tested, its calls to Cognito, Step Functions and the logs are not.
+- A job whose execution is stopped by hand stays unfinished.
+- The account limit of 10 concurrent Lambda executions is enough for a demo, but not for many simultaneous jobs.
+
+### Deferred
+- `amplify.yml` and Amplify Hosting: M7. Alarms, dashboards and an AWS Budget: optional, not part of the template.
+
+### Next Step
+The account owner sets up the deployment identity ([PROJECT_CONTEXT.md §7](./PROJECT_CONTEXT.md#aws-deployment-identity)). Then, in this order: `npm run test:dynamodb-aws`, `npm run aws:deploy`, `npm run smoke:aws`, and the results are added here. M7 starts after that. The submission closes at midnight IST on 20 Dec 2026.
+
+---
+
+## 2026-12-19 — M6: Audit of the IAM Permissions
+
+### Summary
+Before the account owner creates the deployment identity, its permissions were audited against the AWS Service Authorization Reference, the permissions in the CloudFormation resource schemas, the source of the installed SAM CLI and the commands in the code. The template was corrected. **Nothing was deployed or created in AWS**, and no AWS credentials were used. M6 is still in progress; nothing was committed.
+
+### Findings and Changes
+
+| Area | Finding | Change |
+| :--- | :--- | :--- |
+| API Gateway | **Too broad**: every HTTP API in the region could be changed and deleted. | Only an API with the tag `Project=ShaadiSeatingSolver`; creating and tagging only through CloudFormation. |
+| Cognito | **Too broad**: every user pool in the region could be changed, and users deleted in all of them. | Only the user pool with the tag, also for test users; creating and tagging only through CloudFormation. |
+| S3 | One statement for bucket and objects. Uploads would have worked, because `*` in an ARN also covers `/`, but to every folder and also to a bucket of another account. | Two statements. Objects only under `shaadi-seating-solver-dev/` and in this account. |
+| S3 | `s3:TagResource` was missing. CloudFormation lists it for a bucket with tags, and the SAM CLI creates one. | Added, with `s3:ListTagsForResource`. |
+| CloudWatch Logs | `CreateLogStream` and `PutLogEvents` act on log streams. The old pattern covered them without saying so. | Boundary and roles name `log-group:…:log-stream:*`. |
+| DynamoDB | Nothing was missing. The code uses Get, Query, Put, Update, Delete, TransactWrite and BatchWrite. IAM has **no** action `TransactWriteItems`; a transaction needs the actions of its members, and all four are allowed. | The boundary allows only `Query` on indexes. |
+| IAM roles | Sufficient: the five roles have a boundary and inline policies, and SAM generates no role and attaches no managed policy. Changing the trust policy and deleting a role did not ask for the boundary. | Both ask for it now. `iam:AttachRolePolicy` stays forbidden. |
+| Reads by CloudFormation | Missing: `cognito-idp:ListUserPoolClientSecrets`, `logs:GetDataProtectionPolicy`, `logs:DescribeIndexPolicies`, and `cloudformation:TagResource` for change sets. | Added. |
+| Not needed | CloudWatch metrics, `AdminGetUser`, ownership and lifecycle settings of the bucket. | Removed. |
+
+In `infra/template.yaml`, the user pool and the HTTP API now have the tag `Project`, and the roles name log streams. The actions on `*` that remain, with reasons, are in [ARCHITECTURE.md §11.4](./ARCHITECTURE.md#114-iam-least-privilege).
+
+### Files Created / Modified
+- Created: `infra/test/permissions.test.js`, `infra/test/helpers/iam.js`
+- Modified: `infra/bootstrap/deployer.yaml`, `infra/template.yaml`, `infra/test/template.test.js`, `infra/test/application.test.js`, `ARCHITECTURE.md`, `PROJECT_CONTEXT.md`, `DEVELOPMENT_LOG.md`. `PROJECT_REQUIREMENTS.md` needed no change.
+
+### Commands Executed & Real Results
+
+| Command | Result |
+| :--- | :--- |
+| `npm test` | Exit code `0`: **71 test files, 1109 tests passed**, none failed or skipped; infra 6 / 104, the other projects as before |
+| `npm run lint` | Exit code `0` |
+| `npm run aws:validate` (`sam validate` with lint) | "is a valid SAM Template", without AWS credentials |
+| `npm run aws:build` | "Build Succeeded" |
+| `cfn-lint` (from the SAM CLI) on `deployer.yaml` | Exit code `0`. A copy with a wrong action and a wrong effect was reported, so the check works. |
+| Comparison with the Service Authorization Reference | No unknown action and no unsupported condition key. Two ARNs differ from the reference and follow the AWS guides: the SAM transform and `POST` on API Gateway tags. |
+| `npm run aws:validate-policies` (IAM Access Analyzer) | **Not run** for the corrected policies. It needs an AWS session, and the only one belongs to the root user. |
+
+### Known Issues & Limitations
+- The conditions were checked against the documentation, not against AWS. If the first deployment reports `AccessDenied`, the conditions on API Gateway and Cognito are the first place to look.
+- All stages of this project in one account would share the tag `Project`. There is only `dev`.
+
+### Next Step
+The account owner runs `npm run aws:validate-policies` and creates the identity ([PROJECT_CONTEXT.md §7](./PROJECT_CONTEXT.md#aws-deployment-identity)). The rest of M6 is unchanged.
+
+---
+
+## 2026-12-19 — M6: DynamoDB Verified, First Deployment
+
+### Summary
+The account owner created the deployment identity. All AWS calls of this entry used it (profile `shaadi-dev`, region `ap-south-1`), never the root user. The DynamoDB adapter passed its contract against DynamoDB. The first deployment created every resource except the stage of the HTTP API, which needs a permission that AWS does not document. **M6 is not complete**: the API cannot be called yet, and the end-to-end test has not run. Nothing was committed.
+
+| Level | Status |
+| :--- | :--- |
+| Verified against AWS | DynamoDB adapter; IAM policies (Access Analyzer); sign-in with a temporary Cognito user; CORS settings of the API |
+| Deployed, not verified in use | 7 functions, state machine, table, user pool, HTTP API without a stage, roles, log groups |
+| Missing | Stage `$default` of the HTTP API; `npm run smoke:aws`; AWS measurements |
+
+### Defects Found and Fixed
+- **Missing permission `apigateway:TagResource`** on `/apis/*/stages`. API Gateway checks it when CloudFormation creates a stage with tags. The Service Authorization Reference does not list it. Added to `deployer.yaml`, only through CloudFormation. **The account owner has to update the identity stack**; the deployer cannot change its own permissions.
+- **The API had no CORS settings.** `AllowOrigins` was a function (`!Split`). In that case SAM puts the function in place of the whole CORS block, and API Gateway ignores it without an error. `sam validate`, `sam build` and the deployment all accepted it; the web app of M7 would have been blocked by the browser. This also corrects the fix in the entry "AWS Infrastructure, Local Part". Now the origins are a list: the local web app and the new parameter `WebAppOrigin`, which replaces `WebOrigins`. Checked on the deployed API.
+
+### Files Modified
+- `infra/template.yaml`, `infra/bootstrap/deployer.yaml`, `infra/scripts/validate-policies.js` (one known wrong finding), `infra/test/template.test.js`, `infra/test/permissions.test.js`, and the four documents
+
+### Commands Executed & Real Results
+
+| Command | Result |
+| :--- | :--- |
+| `npm run aws:validate-policies` | Before the change: no error, no security warning. After it: the same, plus the known finding "The action apigateway:TagResource does not exist." |
+| `npm run test:dynamodb-aws` | Exit code `0`: **110 tests passed** in 144.7 s; temporary table created and deleted |
+| `sam deploy --no-execute-changeset` | 28 additions, all of this project |
+| `npm run aws:deploy` (first) | Exit code `1`: 27 resources created, stage refused with `AccessDenied` |
+| `npm run aws:deploy` (second, with the CORS fix) | Exit code `1`: API updated, stage refused for the same reason |
+| Temporary Cognito user: create, set password, sign in, delete | All successful |
+| `npm test` | Exit code `0`: **71 test files, 1111 tests passed**, infra 6 / 106 |
+| `npm run lint` | Exit code `0` |
+| `cfn-lint` on `deployer.yaml` | One warning, `W3037`: unknown action `apigateway:TagResource` (expected) |
+| `npm run smoke:aws` | **Not run**, the API has no stage |
+
+### Next Step
+The account owner updates the identity stack ([PROJECT_CONTEXT.md §7](./PROJECT_CONTEXT.md#aws-deployment-identity)). Then `npm run aws:deploy` and `npm run smoke:aws`.
+
+---
+
+## 2026-12-19 — M6: Deployment Completed and Verified on AWS
+
+### Summary
+**M6 is complete.** The account owner added the missing permission `apigateway:TagResource`, and the next deployment continued the existing stack and created the stage of the HTTP API. The stack was neither deleted nor rolled back. The end-to-end test passed on the deployed services, including ten rounds of the 400-guest workflow. All AWS calls used the deployment identity (profile `shaadi-dev`, region `ap-south-1`). M7 was not started, and nothing was committed or pushed.
+
+| Level | Status |
+| :--- | :--- |
+| Deployed | All 28 resources of `shaadi-seating-solver-dev`, status `UPDATE_COMPLETE` |
+| Verified on AWS | API Gateway with its public stage, CORS and throttling settings; Cognito sign-in; all 7 functions; Step Functions; DynamoDB; logs; deletion of events |
+| Verified locally only | `NO_SOLUTION_FOUND`, the infeasible cases `F2`–`F4`, activation refused with `422`, repeated import through the API |
+| Not part of M6 | Web app and Amplify Hosting (M7) |
+
+### Changes
+- `infra/scripts/smoke-aws.js`: a step for a job whose event is deleted while it runs, CORS on real answers, `-- --rounds=N` for measurements and four simultaneous jobs; job times with median, p95 and maximum.
+- `infra/scripts/lib/measurements.js` (`summarizeJobs`) with a test; `changeRsvps` in `smokeChecks.js` is now shared. No application code, template or policy was changed after the deployment.
+- The four documents.
+
+### Commands Executed & Real Results
+
+| Command | Result |
+| :--- | :--- |
+| `npm run aws:deploy` | Exit code `0`: stage created, `UPDATE_COMPLETE` |
+| `npm run smoke:aws` (first run, functions cold) | Exit code `0`: **36 of 36 steps** |
+| `npm run smoke:aws -- --rounds=10` | Exit code `0`: **58 of 58 steps** |
+| Executions of the state machine | 36 succeeded, 1 failed (the intended one); no retry in the four simultaneous jobs |
+| Logs of both runs | No `5xx`, no `429`; errors only for the intended failure. None of 210 guest, family and note texts, no email address and no token in 2 220 lines. |
+| Table after the tests | 0 records left of 15 events and 37 plans; the temporary users are deleted |
+| `npm test` | Exit code `0`: **71 test files, 1112 tests passed**, infra 6 / 107 |
+| `npm run lint`, `npm run aws:validate`, `npm run aws:validate-policies` | Exit code `0`; the known finding about `apigateway:TagResource` remains |
+| `npm run smoke:backend` (local) | 27 of 27 steps |
+
+### Measurements on AWS
+
+| | `FULL` (11 jobs) | `INCREMENTAL` (12 jobs) |
+| :--- | ---: | ---: |
+| Solver, median / p95 | `501` / `557 ms` | `65` / `94 ms` |
+| Request to stored result, median / p95 | `1217` / `1407 ms` | `824` / `1077 ms` |
+| Execution, median / p95 | `1406` / `1664 ms` | `1057` / `1363 ms` |
+
+Four `FULL` jobs at once: `1881 ms` median and `3308 ms` maximum from the request to the stored result. All details are in [ARCHITECTURE.md §10.5](./ARCHITECTURE.md#105-performance-on-aws-with-400-guests-measured-in-m6). `NFR-01` and `NFR-02` are met, so the optimizer budgets stay (`OD-01`).
+
+### Known Issues & Limitations
+- The account allows 10 concurrent Lambda executions. Four simultaneous jobs worked; more were not tried.
+- A job whose execution is stopped by hand stays unfinished.
+- The failure path was tested with a failure in the first task. Failures during staging were tested locally only.
+- Sign-in was tested with the administrator flow. The SRP flow of the web app is enabled, but not tested before M7.
+- The stack costs money when it is used, and a little for storage, backups and logs when it is not. There is no AWS Budget yet; the account owner can set one up.
+
+### Next Step
+The project owner reviews and approves the commit of M6. Then M7 (frontend): deploy with `WebAppOrigin` set to the Amplify address.

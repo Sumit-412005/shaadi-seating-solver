@@ -6,7 +6,7 @@ const AWS_SDK_IMPORTS = ['@aws-sdk/*'];
 const AMPLIFY_ALL_IMPORTS = ['aws-amplify', 'aws-amplify/*'];
 
 /** Packages of the root `devDependencies`. Code that is deployed must not need them, because they are not deployed. */
-const DEV_DEPENDENCIES = ['vitest', 'vitest/*', '@vitest/*', 'fast-check', 'aws-sdk-client-mock', 'eslint', 'eslint/*', '@eslint/*', 'globals'];
+const DEV_DEPENDENCIES = ['vitest', 'vitest/*', '@vitest/*', 'fast-check', 'aws-sdk-client-mock', 'eslint', 'eslint/*', '@eslint/*', 'globals', 'esbuild', 'jsonata', 'yaml', '@aws-sdk/client-accessanalyzer', '@aws-sdk/client-cloudformation', '@aws-sdk/client-cloudwatch-logs', '@aws-sdk/client-cognito-identity-provider', '@aws-sdk/client-sts'];
 
 /** Folders with code for tests and development. */
 const DEV_FOLDERS = ['**/test/**', '**/scripts/**', '**/local/**', '**/fixtures/**'];
@@ -142,7 +142,7 @@ const NO_IN_MEMORY_TABLE = { group: ['@shaadi/persistence'], importNames: ['crea
 
 /** The same ban for `import()`, which `no-restricted-imports` does not check. */
 const NO_DYNAMIC_DEVELOPMENT_CODE = {
-  selector: 'ImportExpression[source.value=/^(vitest|fast-check|aws-sdk-client-mock|eslint|globals|@vitest|@eslint)(\\u002F|$)|(^|\\u002F)(test|scripts|local|fixtures)\\u002F/]',
+  selector: 'ImportExpression[source.value=/^(vitest|fast-check|aws-sdk-client-mock|eslint|globals|esbuild|jsonata|yaml|@vitest|@eslint|@aws-sdk\\u002Fclient-(accessanalyzer|cloudformation|cloudwatch-logs|cognito-identity-provider|sts))(\\u002F|$)|(^|\\u002F)(test|scripts|local|fixtures)\\u002F/]',
   message: NO_DEVELOPMENT_CODE.message,
 };
 
@@ -158,7 +158,7 @@ const deployedCode = (files, boundary, ...patterns) => ({
 
 export default [
   {
-    ignores: ['node_modules/**', 'coverage/**', 'dist/**', '.aws-sam/**'],
+    ignores: ['node_modules/**', 'coverage/**', '**/dist/**', '**/.aws-sam/**'],
   },
   {
     files: ['**/*.{js,jsx}'],

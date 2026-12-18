@@ -28,7 +28,7 @@ function outcomeOf({ check, solve, verify }) {
 const isRefusal = (error) => error instanceof DomainError && error.statusCode < 500;
 
 /**
- * The tasks of the optimization workflow (`ARCHITECTURE.md` §10.1, §11.3). Step Functions (M6) or
+ * The tasks of the optimization workflow (`ARCHITECTURE.md` §10.1, §11.3). Step Functions or
  * `local/localWorkflow.js` decides which one runs next.
  *
  * Every task can run twice: the workflow repeats a task whose answer got lost. Plan ID and assignment keys

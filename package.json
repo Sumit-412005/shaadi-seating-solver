@@ -19,21 +19,37 @@
     "test:optimizer": "vitest run --project optimizer",
     "test:persistence": "vitest run --project persistence",
     "test:backend": "vitest run --project backend",
+    "test:infra": "vitest run --project infra",
     "test:dynamodb-local": "vitest run --project dynamodb-local",
+    "test:dynamodb-aws": "node infra/scripts/test-dynamodb-aws.js",
     "dev:backend": "node --env-file-if-exists=.env packages/backend/scripts/dev-server.js",
     "smoke:backend": "node packages/backend/scripts/smoke.js",
+    "smoke:aws": "node infra/scripts/smoke-aws.js",
     "measure:validator": "node packages/validator/scripts/measure-400.js",
     "measure:backend": "node packages/backend/scripts/measure-400.js",
     "bench:optimizer": "node packages/optimizer/test/benchmark/wedding400.bench.js",
+    "build:lambda": "node infra/scripts/build-lambda.js",
+    "aws:validate": "cd infra && sam validate",
+    "aws:validate-policies": "node infra/scripts/validate-policies.js",
+    "aws:build": "npm run build:lambda && cd infra && sam build",
+    "aws:deploy": "node infra/scripts/check-session.js && npm run aws:build && cd infra && sam deploy --no-confirm-changeset --resolve-s3",
     "lint": "eslint .",
     "check": "npm run lint && npm test"
   },
   "devDependencies": {
+    "@aws-sdk/client-accessanalyzer": "^3.1193.0",
+    "@aws-sdk/client-cloudformation": "^3.1193.0",
+    "@aws-sdk/client-cloudwatch-logs": "^3.1193.0",
+    "@aws-sdk/client-cognito-identity-provider": "^3.1193.0",
+    "@aws-sdk/client-sts": "^3.1193.0",
     "@eslint/js": "^10.0.1",
     "aws-sdk-client-mock": "^4.1.0",
+    "esbuild": "^0.28.2",
     "eslint": "^10.17.0",
     "fast-check": "^5.0.1",
     "globals": "^17.15.0",
-    "vitest": "^5.1.2"
+    "jsonata": "^2.3.3",
+    "vitest": "^5.1.2",
+    "yaml": "^2.9.1"
   }
 }

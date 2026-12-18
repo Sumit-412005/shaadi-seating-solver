@@ -19,13 +19,21 @@ async function brokenRules(file, code) {
 }
 
 const DEPLOYED = ['packages/domain/src', 'packages/validator/src', 'packages/optimizer/src', 'packages/persistence/src', 'packages/backend/src', 'packages/backend/src/services', 'packages/backend/src/handlers/http/routes', 'apps/web/src'];
-const DEVELOPMENT_IMPORTS = ['vitest', 'vitest/config', 'fast-check', 'aws-sdk-client-mock', 'eslint', '@eslint/js', 'globals', './local/localBackend.js', '../local/httpEvent.js', '../../src/local/localServer.js', '../test/helpers/backend.js', '../../test/fixtures/data.js', '../scripts/dev-server.js'];
+const DEVELOPMENT_IMPORTS = ['vitest', 'vitest/config', 'fast-check', 'aws-sdk-client-mock', 'eslint', '@eslint/js', 'globals', 'esbuild', 'jsonata', 'yaml', './local/localBackend.js', '../local/httpEvent.js', '../../src/local/localServer.js', '../test/helpers/backend.js', '../../test/fixtures/data.js', '../scripts/dev-server.js'];
 
 describe('deployed code', () => {
   test.each(DEPLOYED)('%s must not import development code', async (folder) => {
     for (const source of DEVELOPMENT_IMPORTS) {
       expect(await brokenRules(`${folder}/example.js`, `import '${source}';`), source).toEqual(['no-restricted-imports']);
       expect(await brokenRules(`${folder}/example.js`, `export * from '${source}';`), source).toContain('no-restricted-imports');
+      expect(await brokenRules(`${folder}/example.js`, `await import('${source}');`), source).toEqual(['no-restricted-syntax']);
+    }
+  });
+
+  /** These clients are for the scripts in `infra`. The packages above may not use any AWS client, so only these two need the rule. */
+  test.each(['packages/persistence/src', 'packages/backend/src/aws'])('%s must not import the AWS clients of the scripts', async (folder) => {
+    for (const source of ['accessanalyzer', 'cloudformation', 'cloudwatch-logs', 'cognito-identity-provider', 'sts'].map((name) => `@aws-sdk/client-${name}`)) {
+      expect(await brokenRules(`${folder}/example.js`, `import '${source}';`), source).toEqual(['no-restricted-imports']);
       expect(await brokenRules(`${folder}/example.js`, `await import('${source}');`), source).toEqual(['no-restricted-syntax']);
     }
   });
@@ -40,7 +48,7 @@ describe('deployed code', () => {
     ['packages/validator/src/example.js', ['@shaadi/domain', './constraints/index.js']],
     ['packages/optimizer/src/example.js', ['@shaadi/domain', '@shaadi/validator', './state.js']],
     ['packages/persistence/src/example.js', ['@shaadi/domain', '@aws-sdk/client-dynamodb', '@aws-sdk/lib-dynamodb', './table/inMemoryTable.js']],
-    ['packages/backend/src/example.js', ['@shaadi/domain', '@shaadi/validator', '@shaadi/optimizer', '@shaadi/persistence', '@aws-sdk/client-sfn', 'node:crypto', './utils/ids.js', './validation/fields.js']],
+    ['packages/backend/src/example.js', ['@shaadi/domain', '@shaadi/validator', '@shaadi/optimizer', '@shaadi/persistence', '@aws-sdk/client-sfn', '@aws-sdk/client-lambda', 'node:crypto', './utils/ids.js', './validation/fields.js']],
     ['apps/web/src/example.js', ['react', 'react-dom/client', 'aws-amplify/auth', '@shaadi/domain', '@shaadi/validator', './locale/en.js']],
   ])('%s may import what it needs when it runs', async (file, sources) => {
     for (const source of sources) {
