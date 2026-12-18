@@ -11,7 +11,9 @@ import { buildRelationshipId } from '../ids.js';
  * @property {'CONFLICT'|'FRIEND'} type
  * @property {1|2|3|null} priority
  * @property {string} notes
+ * @property {number} version       Optimistic lock, as on every other editable entity (`ADR-016`).
  * @property {string} createdAt
+ * @property {string} updatedAt
  */
 
 /**
@@ -40,13 +42,16 @@ export function normalizeGuestPair(guestId1, guestId2) {
  *   type: 'CONFLICT'|'FRIEND',
  *   priority?: 1|2|3|null,
  *   notes?: string,
- *   createdAt?: string
+ *   version?: number,
+ *   createdAt?: string,
+ *   updatedAt?: string
  * }} input
  * @returns {Relationship}
  */
 export function createRelationship(input) {
   const [guestIdA, guestIdB] = normalizeGuestPair(input.guestIdA, input.guestIdB);
   const id = input.id ?? buildRelationshipId(guestIdA, guestIdB);
+  const now = input.createdAt ?? new Date().toISOString();
   const type = input.type;
   const priority =
     type === RELATION_TYPE.CONFLICT
@@ -60,6 +65,8 @@ export function createRelationship(input) {
     type,
     priority,
     notes: input.notes ?? '',
-    createdAt: input.createdAt ?? new Date().toISOString(),
+    version: input.version ?? 1,
+    createdAt: now,
+    updatedAt: input.updatedAt ?? now,
   };
 }

@@ -100,12 +100,10 @@ describe('explanations are output only', () => {
   const { snapshot } = richScenario(402);
   const { outcome, assignments } = optimizeSeating({ snapshot, options: FAST });
 
-  it('an assignment is the domain entity plus the summary, and nothing else', () => {
+  it('an assignment is exactly the domain entity, so rebuilding it loses neither tags nor summary (ADR-016)', () => {
     expect(outcome).toBe('SUCCEEDED');
     expectExplained({ snapshot, assignments });
-    for (const { explanationSummary, ...entity } of assignments) {
-      expect(createSeatAssignment({ ...entity, explanationSummary })).toStrictEqual(entity);
-    }
+    for (const assignment of assignments) expect(createSeatAssignment(assignment)).toStrictEqual(assignment);
   });
 
   it('validation and score are identical for a plan with and without its explanations', () => {

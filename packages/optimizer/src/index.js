@@ -25,12 +25,11 @@ export { OPTIMIZER_OUTCOME, MAX_DIAGNOSTIC_GUESTS } from './solve.js';
 export { DEFAULT_ANNEALING, DEFAULT_SEED, OPTIMIZER_VERSION, resolveOptimizerOptions } from './options.js';
 export { Mulberry32, RESTART_SEED_STEP, createPrng, deriveRestartSeed } from './prng.js';
 export { computePlanDiff } from './planDiff.js';
+export { explainAssignments } from './explainPlan.js';
 
 /**
- * Assignment of a `SUCCEEDED` result (`AC-14`): the domain's `SeatAssignment` with at least one entry in
- * `explanations`, plus `explanationSummary`, the same reasons as one sentence that is never empty.
- * `createSeatAssignment` does not know the extra field and drops it, so whoever rebuilds an assignment
- * must copy `explanationSummary` as well.
+ * Assignment of a `SUCCEEDED` result (`AC-14`): a `SeatAssignment` with at least one entry in
+ * `explanations` and a non-empty `explanationSummary`, the same reasons as one sentence.
  * @typedef {import('@shaadi/domain').SeatAssignment & { explanationSummary: string }} ExplainedSeatAssignment
  */
 

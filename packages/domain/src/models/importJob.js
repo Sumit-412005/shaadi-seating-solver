@@ -8,6 +8,8 @@ import { generateId } from '../ids.js';
  * @property {'IN_PROGRESS'|'COMPLETED'|'PARTIAL_FAILURE'} status
  * @property {Record<string, { requested: number, created: number, skippedExisting: number, failed: number }>} counts
  * @property {Array<{ entityType: string, externalId: string, reason: string }>} failures
+ * @property {string|null} documentHash  SHA-256 of the imported document. The same import ID with another
+ *   document is a client error, not a retry (`ADR-016`).
  * @property {string} createdAt
  * @property {string} updatedAt
  */
@@ -30,6 +32,7 @@ export function createImportJob(input) {
       relationships: { requested: 0, created: 0, skippedExisting: 0, failed: 0 },
     },
     failures: Array.isArray(input.failures) ? [...input.failures] : [],
+    documentHash: input.documentHash ?? null,
     createdAt: now,
     updatedAt: input.updatedAt ?? now,
   };

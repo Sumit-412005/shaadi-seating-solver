@@ -7,7 +7,7 @@
 > - [ARCHITECTURE.md](./ARCHITECTURE.md) — Modules, folder structure, models, DynamoDB design, APIs, algorithms, AWS architecture, testing & debugging strategy, ADRs, milestones
 > - [DEVELOPMENT_LOG.md](./DEVELOPMENT_LOG.md) — Chronological engineering log of verified work, commands, tests and next steps
 >
-> **Last reviewed**: 2026-12-18 (M4 finalization — `AC-14` met at optimizer level, property tests and validator audited).
+> **Last reviewed**: 2026-12-18 (M5 — persistence and backend completed; nothing deployed to AWS).
 
 ---
 
@@ -108,7 +108,7 @@ Priorities are defined in [PROJECT_REQUIREMENTS.md §9](./PROJECT_REQUIREMENTS.m
 | **Auth** | Amazon Cognito User Pool | |
 | **Observability** | Amazon CloudWatch Logs, Step Functions execution history | |
 | **IaC** | AWS SAM (`template.yaml` + ASL definition) | |
-| **Quality tooling** | ESLint flat config (`eslint.config.js`), Vitest (`vitest.config.js`), `fast-check`; planned for M5+: `aws-sdk-client-mock`, React Testing Library, Playwright, optional DynamoDB Local | `eslint`, `@eslint/js`, `globals`, `vitest`, `fast-check` installed (M2–M3; M4 added no dependencies); M5+ test libraries not installed yet. ESLint also rejects `fast-check` assertions that are not awaited. |
+| **Quality tooling** | ESLint flat config (`eslint.config.js`), Vitest (`vitest.config.js`), `fast-check`, `aws-sdk-client-mock`; planned: React Testing Library (M7), Playwright (M8) | ESLint enforces the module boundaries, keeps development code out of deployed code ([ARCHITECTURE.md §2.2](./ARCHITECTURE.md#22-development-only-code)), and rejects `fast-check` assertions that are not awaited. The DynamoDB adapter is verified against the real service in M6 ([ARCHITECTURE.md §13.4](./ARCHITECTURE.md#134-dynamodb-verification-in-m6)). |
 
 ### Architectural Principles
 - **Seven modules** with enforced boundaries: `packages/domain`, `packages/validator`, `packages/optimizer`, `packages/persistence`, `packages/backend`, `apps/web`, `infra/`.
@@ -123,14 +123,14 @@ Priorities are defined in [PROJECT_REQUIREMENTS.md §9](./PROJECT_REQUIREMENTS.m
 
 | Aspect | Status |
 | :--- | :--- |
-| **Current milestone** | **M4 — Seating optimizer: completed** (2026-12-18). This includes the follow-up that resolved `OD-09` (outcome semantics) and `OD-10` (missing explanation tags), and the finalization that met `AC-14` at optimizer level and audited the property tests and the M3 validator. |
-| **Next milestone** | **M5 — Persistence & backend** (`packages/persistence`, `packages/backend`; see [ARCHITECTURE.md §15](./ARCHITECTURE.md#15-development-milestones)). Not started. |
-| **Repository** | Git initialized (`main`); baseline `bc334c5`, Task 2 review `949d639`, M2 `f4f68b3` and M3 `32bd295` committed. M4, its follow-up and its finalization are uncommitted pending user review. No hosted remote yet (`OD-06`). |
-| **Application source code** | `packages/domain` (M2), `packages/validator` (M3: `F1`–`F8` feasibility, `HC-01`..`HC-07` registry, `SP-01`..`SP-05` scoring + normalization, lock audit, `validatePlan`, `validateAdjustment`) and `packages/optimizer` (M4: `optimizeSeating`, `reoptimizeSeating` — seeded PRNG, constructive + repair + bounded backtracking, simulated annealing with relocate/swap/family-block moves and incremental scoring, multi-start, seat assignment, explanations (at least one tag and a one-sentence summary for every guest), `PlanDiff`, `INCREMENTAL` re-optimization) implemented. Placeholder scaffolds exist for `persistence`, `backend`, `apps/web`, `infra/`, `e2e/`. |
-| **Dependencies installed** | Root `devDependencies`: `eslint` `^10`, `@eslint/js`, `globals`, `vitest` `^5`, `fast-check` `^5`. Zero runtime dependencies in `packages/domain`; `packages/validator` depends only on `@shaadi/domain`; `packages/optimizer` depends only on `@shaadi/domain` and `@shaadi/validator`. |
+| **Current milestone** | **M5 — Persistence & backend: completed** (2026-12-18). The whole backend runs and is tested locally. It has not run on AWS, and its DynamoDB adapter has not run against a real DynamoDB. That check is deferred to M6, on a temporary table in the AWS account ([ARCHITECTURE.md §13.4](./ARCHITECTURE.md#134-dynamodb-verification-in-m6)). |
+| **Next milestone** | **M6 — AWS infrastructure** (`infra/`; see [ARCHITECTURE.md §15](./ARCHITECTURE.md#15-development-milestones)). Not started. M7 (frontend) is not started either. |
+| **Repository** | Git initialized (`main`); baseline `bc334c5`, Task 2 review `949d639`, M2 `f4f68b3`, M3 `32bd295` and M4 `9d14668` committed. M5 is the commit after `9d14668`; it passed its final checkpoint on 2026-12-18. No hosted remote yet (`OD-06`). |
+| **Application source code** | `packages/domain` (M2), `packages/validator` (M3: `F1`–`F8` feasibility, `HC-01`..`HC-07` registry, `SP-01`..`SP-05` scoring + normalization, lock audit, `validatePlan`, `validateAdjustment`) and `packages/optimizer` (M4: `optimizeSeating`, `reoptimizeSeating` — seeded PRNG, constructive + repair + bounded backtracking, simulated annealing with relocate/swap/family-block moves and incremental scoring, multi-start, seat assignment, explanations (at least one tag and a one-sentence summary for every guest), `PlanDiff`, `INCREMENTAL` re-optimization) implemented. M5 added `packages/persistence` (repositories for all entities on one table port, with a DynamoDB adapter and an in-memory table, transactions, batch writer) and `packages/backend` (HTTP API, services, validation, optimization workflow tasks, event cleanup, local development server). Placeholder scaffolds exist for `apps/web`, `infra/`, `e2e/`. |
+| **Dependencies installed** | Root `devDependencies`: `eslint` `^10`, `@eslint/js`, `globals`, `vitest` `^5`, `fast-check` `^5`, `aws-sdk-client-mock` `^4`. Runtime dependencies: only `packages/persistence` has external ones (`@aws-sdk/client-dynamodb`, `@aws-sdk/lib-dynamodb` `^3`). Every other package depends only on `@shaadi/*` packages, and `packages/domain` on nothing. |
 | **AWS resources / deployment** | None. |
-| **Tests executed** | `34` files, `248` tests, all passing: `packages/domain` (`9` files, `44` tests), `packages/validator` (`8` files, `54` tests) and `packages/optimizer` (`17` files, `150` tests). They include `fast-check` properties, independent oracles (brute-force feasibility, `HC-01`..`HC-07`, explanations) and a cross-process determinism check. `eslint .` passes with zero errors. |
-| **Measured performance (local)** | 400-guest sample wedding on a laptop (Node `v24.16.0`, Intel i5-1340P), not yet on Lambda: `FULL` solver compute median `290.1 ms` / p95 `321.9 ms` over 10 seeds (`NFR-01` target `<= 5 s`); `INCREMENTAL` `AC-06` re-optimization median `29.7 ms` / p95 `40.0 ms` (`NFR-02` target `<= 1.5 s`); zero hard-constraint violations in every run. These are the M4 values; the benchmark was repeated after the follow-up and the finalization, with identical scores and similar times. Repeat on the deployed Lambda in M6. Details in [DEVELOPMENT_LOG.md](./DEVELOPMENT_LOG.md). |
+| **Tests executed** | `63` files, `890` tests, all passing, none skipped: `domain` (`9` files, `47` tests), `validator` (`8`, `54`), `optimizer` (`18`, `158`), `persistence` (`7`, `269`) and `backend` (`21`, `362`). `eslint .` passes with zero errors. The API smoke test (`npm run smoke:backend`) passes all `25` steps over real HTTP. |
+| **Measured performance (local)** | 400-guest sample wedding on a laptop (Node `v24.16.0`, Intel i5-1340P). **Solver** (M5 run of `npm run bench:optimizer`, 10 seeds): `FULL` median `382.1 ms` / p95 `404.6 ms` (`NFR-01` target `<= 5 s`); `INCREMENTAL` median `32.7 ms` / p95 `73.0 ms` (`NFR-02` target `<= 1.5 s`); scores identical to M4, zero violations. **Backend** (`npm run measure:backend`, 20 rounds, table in memory): complete `FULL` job median `409.0 ms`, `INCREMENTAL` job `60.5 ms`, from a 9-guest RSVP batch to the new active plan `79.6 ms`, every other API request below `20 ms`. These times include no network, DynamoDB, Lambda or Step Functions; repeat them in M6. Details in [ARCHITECTURE.md §10.4](./ARCHITECTURE.md#104-backend-performance-with-400-guests-measured-in-m5-local) and [DEVELOPMENT_LOG.md](./DEVELOPMENT_LOG.md). |
 
 ---
 
@@ -140,7 +140,6 @@ Priorities are defined in [PROJECT_REQUIREMENTS.md §9](./PROJECT_REQUIREMENTS.m
 - Node.js `>= 24` and npm `>= 10`
 - Git
 - AWS CLI v2 and AWS SAM CLI (from M6, for deployment)
-- Docker (optional, for DynamoDB Local integration tests)
 
 ### Workspace Commands
 ```powershell
@@ -149,14 +148,60 @@ npm test                             # run Vitest unit + property tests across c
 npm run test:domain                  # run packages/domain tests only
 npm run test:validator               # run packages/validator tests only
 npm run test:optimizer               # run packages/optimizer tests only
+npm run test:persistence             # run packages/persistence tests only
+npm run test:backend                 # run packages/backend tests only
+npm run test:dynamodb-local          # repository contract on DynamoDB Local (optional, not part of the plan, see below)
+npm run dev:backend                  # local backend without data
+npm run dev:backend -- --sample      # local backend with the 400-guest sample wedding and an active plan
+npm run smoke:backend                # start the local backend and check the main workflows over HTTP
 npm run measure:validator            # measure 400-guest validator/scorer timings
+npm run measure:backend              # measure 400-guest backend timings (API, jobs, plan persistence)
 npm run bench:optimizer              # 400-guest optimizer benchmark (FULL + INCREMENTAL, real timings)
 npm run lint                         # ESLint incl. module-boundary rules
 npm run check                        # lint + tests
 npm run dev --workspace=apps/web     # Vite dev server (planned M7+)
 sam validate --lint; sam build; sam deploy --guided   # backend stack (planned M6+)
 ```
-The split between AWS Console and CLI/SAM tasks is defined in [ARCHITECTURE.md §11.5](./ARCHITECTURE.md#115-aws-console-vs-aws-cli--sam-cli-responsibilities).
+The split between AWS Console and CLI/SAM tasks is defined in [ARCHITECTURE.md §11.5](./ARCHITECTURE.md#115-aws-console-vs-aws-cli--sam-cli-responsibilities). Run the measurements while nothing else is running.
+
+### Local Backend
+`npm run dev:backend` starts the whole backend in one Node.js process: the HTTP API, the optimization workflow and the event cleanup. It needs no AWS account and no database. **All data is in memory and gone when the server stops** (Ctrl+C).
+
+- It listens on `http://127.0.0.1:3001/api/v1` and cannot be reached from other computers.
+- It prints what you need: the address, a sign-in token and, with `--sample`, the path of the sample event.
+- It refuses to start with `NODE_ENV=production` or inside Lambda, because its sign-in is not a real one.
+
+Settings are optional. They come from the environment or from a file `.env`; copy [.env.example](./.env.example) to create one.
+
+| Variable | Default | Meaning |
+| :--- | :--- | :--- |
+| `PORT` | `3001` | Port on `127.0.0.1`; `0` picks a free one. |
+| `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` or `silent`. |
+| `WEB_ORIGIN` | `http://localhost:5173` | The only web page that the browser lets use the API (CORS). |
+| `LOCAL_AUTH_USERS` | one user with a random token | `<token>:<user>,<token>:<user>`, tokens of at least 8 characters. Two users show that nobody can open the events of somebody else. |
+
+### API Testing
+1. **Automatically**: `npm run smoke:backend` starts the server twice on a free port, without and with the sample wedding, goes through the main workflows over HTTP and stops it again. It exits with `1` if anything is wrong.
+2. **By hand**: start the server and send the printed token. Every route except `/health` needs it. In PowerShell:
+
+```powershell
+$api = 'http://127.0.0.1:3001/api/v1'
+$headers = @{ Authorization = 'Bearer <printed token>' }
+Invoke-RestMethod "$api/health"
+Invoke-RestMethod "$api/events" -Headers $headers
+Invoke-RestMethod "$api/events" -Headers $headers -Method Post -ContentType 'application/json' -Body '{"name":"My wedding","eventDate":"2026-12-20"}'
+Invoke-RestMethod "$api/events/<eventId>/import/sample" -Headers $headers -Method Post
+Invoke-RestMethod "$api/events/<eventId>/optimize" -Headers $headers -Method Post -ContentType 'application/json' -Body '{"activateOnSuccess":true}'
+Invoke-RestMethod "$api/events/<eventId>/plans/active" -Headers $headers
+```
+
+3. **DynamoDB**: the adapter is verified in M6 against the actual service, on a temporary development table ([ARCHITECTURE.md §13.4](./ARCHITECTURE.md#134-dynamodb-verification-in-m6)). Docker, Java and DynamoDB Local are not needed for this project. If somebody has DynamoDB Local anyway, the repository contract can run against it. The tests create tables with names of their own and delete only those. Without the variable the command fails instead of passing without a test. It has never been run.
+
+```powershell
+$env:DYNAMODB_LOCAL_ENDPOINT = 'http://127.0.0.1:8000'; npm run test:dynamodb-local
+```
+
+All routes and their contracts are in [ARCHITECTURE.md §6](./ARCHITECTURE.md#6-rest-api-contracts-apiv1).
 
 ---
 

@@ -2,7 +2,7 @@
 
 > **Related Documents**: [PROJECT_CONTEXT.md](./PROJECT_CONTEXT.md) | [PROJECT_REQUIREMENTS.md](./PROJECT_REQUIREMENTS.md) | [DEVELOPMENT_LOG.md](./DEVELOPMENT_LOG.md)
 >
-> **Last reviewed**: 2026-12-18 (M4 finalization — `ADR-015`, validator audit). Requirement IDs (`FR-*`, `HC-*`, `IV-*`, `SP-*`, `NFR-*`, `AC-*`, `DR-*`, `OD-*`) are defined in [PROJECT_REQUIREMENTS.md](./PROJECT_REQUIREMENTS.md).
+> **Last reviewed**: 2026-12-18 (M5 — persistence and backend, `ADR-016`..`ADR-018`). Requirement IDs (`FR-*`, `HC-*`, `IV-*`, `SP-*`, `NFR-*`, `AC-*`, `DR-*`, `OD-*`) are defined in [PROJECT_REQUIREMENTS.md](./PROJECT_REQUIREMENTS.md).
 
 ---
 
@@ -69,31 +69,49 @@ Boundaries are enforced with ESLint **flat config** (`eslint.config.js`) using p
 
 - **Hard constraints** are registered in `validator/src/constraints/index.js` as objects `{ id, codes, description, checkPlan(ctx) → Violation[], checkMove(ctx, move) → Violation|null }`, where `move` is `{ guestId, toTableId, tableGuestIds, availableWheelchairSeats? }`. Adding a constraint means adding one module plus tests; the optimizer calls the registry, never constraint-specific code, for move legality.
 - **Soft preferences** are registered in `validator/src/preferences/index.js` as `{ id, defaultWeights, isApplicable(ctx), score(ctx) → [0,1] }`. Normalization (requirements §3.1) needs no change when a preference is added. *(M4 decision)* Incremental deltas are **not** registry `delta(state, move)` methods. They live in the optimizer's `state.js` as per-component accumulators that use the validator's arithmetic. The validator may not depend on optimizer state (§2), so this keeps the dependency direction intact and leaves `score(ctx)` as the single reference. Adding a preference therefore also needs one accumulator term in `optimizer/src/state.js`. The tests compare accumulated deltas against `scorePlan` (§8.7).
-- **Persistence is replaceable**: backend services depend on repository interfaces (JSDoc `@typedef` ports: `EventRepository`, `GuestRepository`, `PlanRepository`, …) injected at handler construction. An in-memory implementation backs service tests; DynamoDB is one adapter.
+- **Persistence is replaceable**: the backend services depend on repository interfaces (JSDoc `@typedef` ports in `backend/src/ports.js`) that are injected when the application is put together (`createApi`, `createWorkflowTasks`, `createEventCleanup`). `@shaadi/persistence` implements them once, on a small table port with two adapters: DynamoDB and, for tests and local development, memory (`ADR-017`).
+- **Workflow and cleanup are ports too**: `WorkflowStarter.start({ eventId, jobId })` and `CleanupRequester.request(eventId)`. M6 implements them with Step Functions and an asynchronous Lambda call; `backend/src/local/` implements them in one process.
 - **Physical seats**: seats are currently numbered `1..capacity` around a ring (adjacency = `seat ± 1 mod capacity`). A future `Table.seats[]` with coordinates can replace the ring adjacency function without changing assignments (`tableId`, `seatNumber`).
+
+### 2.2 Development-Only Code
+
+Some code must never be deployed: tests, scripts, the local backend and the table in memory. ESLint keeps it out of the deployed source folders (`packages/*/src`, `apps/web/src`), in addition to the module boundaries above.
+
+| Deployed code must not import | Why |
+| :--- | :--- |
+| Packages of the root `devDependencies`: `vitest`, `fast-check`, `aws-sdk-client-mock`, `eslint`, `globals` | They are not installed in a deployment. |
+| Folders `test/`, `scripts/`, `fixtures/` | Code for tests and development. |
+| `packages/backend/src/local/` | Its sign-in is not a real one, and its workflow ends with the process. The package does not export it either. |
+| `createInMemoryTable` (only in `packages/backend/src`) | The data would be lost. |
+
+- The ban covers `import`, `export … from` and `import()`.
+- `packages/backend/src/local/`, tests and scripts are exempt from it, but keep the boundary of their module.
+- A package or folder for development that is added later must be added to the two lists at the top of `eslint.config.js`.
+- `packages/backend/test/unit/developmentBoundary.test.js` checks the rules in both directions: what they must refuse, and the runtime dependencies that they must allow. It also checks that every package declares exactly the packages that its source imports.
 
 ---
 
 ## 3. Monorepo & Planned Folder Structure
 
-As of M4, the repository contains:
+As of M5, the repository contains:
 - root configuration;
 - all workspace package manifests (`@shaadi/domain`, `@shaadi/validator`, `@shaadi/optimizer`, `@shaadi/persistence`, `@shaadi/backend`, `@shaadi/web`);
 - `infra/` and `e2e/` placeholders;
-- the complete `packages/domain`, `packages/validator` and `packages/optimizer` implementations and test suites.
+- the complete `packages/domain`, `packages/validator`, `packages/optimizer`, `packages/persistence` and `packages/backend` implementations and test suites.
 
-The remaining packages (`persistence`, `backend`, `apps/web`) contain placeholder `src/index.js` entrypoints, to be filled in M5–M8.
+`apps/web` contains a placeholder `src/index.js`, to be filled in M7. The AWS entry points and `infra/` follow in M6.
 
 ```text
 shaadi-seating-solver/
 ├── .gitignore
+├── .env.example                    # settings of the local backend
 ├── PROJECT_CONTEXT.md
 ├── PROJECT_REQUIREMENTS.md
 ├── ARCHITECTURE.md
 ├── DEVELOPMENT_LOG.md
 ├── package.json                    # npm workspaces root + shared scripts
-├── eslint.config.js                # ESLint flat config: module boundaries, awaited fast-check assertions
-├── vitest.config.js                # Vitest projects config (domain, validator, optimizer active in M4)
+├── eslint.config.js                # ESLint flat config: module boundaries, development-only code, awaited fast-check assertions
+├── vitest.config.js                # Vitest projects, one per package + dynamodb-local (only with DYNAMODB_LOCAL_ENDPOINT)
 ├── packages/
 │   ├── domain/
 │   │   ├── package.json
@@ -148,6 +166,7 @@ shaadi-seating-solver/
 │   │   │   ├── annealing.js        # Phase 2: calibration, acceptance, cooling
 │   │   │   ├── seatAssigner.js     # Phase 3
 │   │   │   ├── explainer.js        # Phase 4 explanations: tags + summary sentence
+│   │   │   ├── explainPlan.js      # explainAssignments(): the same explanations for a stored plan (M5)
 │   │   │   ├── planDiff.js
 │   │   │   └── reoptimizer.js      # INCREMENTAL baseline prune/audit/retain
 │   │   └── test/
@@ -158,51 +177,62 @@ shaadi-seating-solver/
 │   │       ├── determinism.test.js
 │   │       └── benchmark/
 │   │           └── wedding400.bench.js   # plain Node script (npm run bench:optimizer)
-│   ├── persistence/
+│   ├── persistence/                # M5 complete
 │   │   ├── package.json
 │   │   ├── src/
 │   │   │   ├── index.js
 │   │   │   ├── dynamoClient.js
-│   │   │   ├── keys.js
+│   │   │   ├── keys.js             # the only place that builds PK/SK
+│   │   │   ├── table/
+│   │   │   │   ├── actions.js      # the table port: reads, conditions and writes without DynamoDB syntax
+│   │   │   │   ├── dynamoTable.js  # adapter: AWS SDK v3
+│   │   │   │   └── inMemoryTable.js  # adapter for tests and local development only
+│   │   │   ├── queries.js          # all pages of a query; pages with a cursor
 │   │   │   ├── batchWriter.js      # 25-item chunks, UnprocessedItems retry, backoff + jitter
-│   │   │   ├── transactions.js     # TransactWriteItems helpers (<= 100 actions guard)
-│   │   │   └── repositories/
-│   │   │       ├── eventRepository.js
-│   │   │       ├── familyRepository.js
-│   │   │       ├── guestRepository.js
-│   │   │       ├── relationshipRepository.js
-│   │   │       ├── tableRepository.js
-│   │   │       ├── planRepository.js
-│   │   │       ├── jobRepository.js
-│   │   │       ├── importRepository.js
-│   │   │       └── historyRepository.js
+│   │   │   ├── transactions.js     # guards (<= 100 actions, no item twice), dataVersion bump, activation
+│   │   │   └── repositories/       # entityStore.js (shared CRUD parts), index.js and one file each for
+│   │   │                           # event, family, guest, relationship, table, plan, job, import, history
 │   │   └── test/
-│   │       ├── unit/               # aws-sdk-client-mock
-│   │       └── integration/        # DynamoDB Local (optional, Docker)
-│   └── backend/
+│   │       ├── helpers/            # fixtures; fake DynamoDB HTTP endpoint for the real SDK client
+│   │       ├── contract/           # one contract for table and repositories, run on both adapters
+│   │       ├── unit/               # SDK calls (aws-sdk-client-mock), batch writer, transactions, keys
+│   │       ├── property/           # both adapters answer random operations alike
+│   │       └── integration/        # the same contract on DynamoDB Local (optional, never run; see §13.4)
+│   └── backend/                    # M5 complete
 │       ├── package.json
+│       ├── scripts/
+│       │   ├── dev-server.js       # npm run dev:backend
+│       │   ├── smoke.js            # npm run smoke:backend
+│       │   └── measure-400.js      # npm run measure:backend
 │       ├── src/
-│       │   ├── index.js
-│       │   ├── ports.js            # repository interface typedefs
-│       │   ├── services/           # event, guest, table, relationship, import,
-│       │   │                       # optimization, plan, history services
+│       │   ├── index.js            # createApi, createWorkflowTasks, createEventCleanup, createLogger, ...
+│       │   ├── app.js              # puts services, router and tasks together
+│       │   ├── config.js           # server-side limits
+│       │   ├── errors.js           # HTTP-level errors
+│       │   ├── ports.js            # repository, workflow and cleanup interfaces
+│       │   ├── services/           # event, family, guest, relationship, table, import, optimization,
+│       │   │                       # plan, adjustment, history services; optimizationWorkflow (the five
+│       │   │                       # tasks), planReview, planActivation, historyEntries, eventAccess, ...
+│       │   ├── validation/         # request bodies: fields, entities, events, imports, optimizer options
 │       │   ├── handlers/
 │       │   │   ├── http/
-│       │   │   │   ├── router.js   # single ApiFunction entry point
+│       │   │   │   ├── router.js   # single entry point of the API (API Gateway payload format 2.0)
+│       │   │   │   ├── query.js    # query parameters
 │       │   │   │   └── routes/     # events, families, guests, relationships, tables,
 │       │   │   │                   # imports, optimization, plans, history, health
 │       │   │   ├── stepFunctions/
-│       │   │   │   ├── loadAndCheckFeasibility.js
-│       │   │   │   ├── optimizeAndStagePlan.js
-│       │   │   │   ├── verifyStagedPlan.js
-│       │   │   │   ├── finalizeJob.js
-│       │   │   │   └── markJobFailed.js
+│       │   │   │   └── taskHandlers.js   # the five workflow tasks, one function each
 │       │   │   └── async/
 │       │   │       └── cleanupEvent.js   # P1
-│       │   └── utils/              # auth, httpResponse, logger
+│       │   ├── utils/              # auth, capReport, httpResponse, ids, logger
+│       │   └── local/              # development only (§2.2): HTTP server, sign-in, workflow runner
 │       └── test/
+│           ├── helpers/            # test backend with reproducible IDs, small wedding
+│           ├── api/                # one file per group of routes
+│           ├── workflow/           # tasks, retries, outcome mapping
 │           ├── unit/
-│           └── integration/
+│           ├── integration/        # planner workflow, 400 guests, local server, failing database calls
+│           └── property/           # random sequences of requests
 ├── apps/
 │   └── web/
 │       ├── package.json
@@ -320,7 +350,9 @@ Tailwind is configured through the Vite plugin/CSS entry of the Tailwind version
  * @property {'CONFLICT'|'FRIEND'} type
  * @property {1|2|3|null} priority       // FRIEND: 1|2|3; CONFLICT: null
  * @property {string} notes
+ * @property {number} version            // M5 (ADR-016)
  * @property {string} createdAt
+ * @property {string} updatedAt          // M5 (ADR-016)
  */
 
 /** @typedef {Object} Table
@@ -370,12 +402,12 @@ Tailwind is configured through the Vite plugin/CSS entry of the Tailwind version
  * @property {boolean} isLocked          // only set via FR-11 (P1); default false
  * @property {Array<{code: string, message: string}>} explanations  // FR-13 (P1); code = EXPLANATION_TAG
  *   // optimizer output always has >= 1 entry (AC-14); [] stays valid for other or older data
+ * @property {string|null} explanationSummary  // M5 (ADR-016): the reasons as one sentence (§8.6); default null
  * @property {string} updatedAt
  */
 
 /** @typedef {SeatAssignment & { explanationSummary: string }} ExplainedSeatAssignment
- *   // defined in @shaadi/optimizer: the assignments of a SUCCEEDED result (§8.6, ADR-015).
- *   // createSeatAssignment drops explanationSummary, so M5 must copy it when it stores a plan
+ *   // defined in @shaadi/optimizer: the assignments of a SUCCEEDED result, whose summary is never empty
  */
 
 /** @typedef {Object} OptimizationJob
@@ -402,7 +434,8 @@ Tailwind is configured through the Vite plugin/CSS entry of the Tailwind version
  * @property {string} eventId
  * @property {'IN_PROGRESS'|'COMPLETED'|'PARTIAL_FAILURE'} status
  * @property {Object} counts             // { requested, created, skippedExisting, failed } per entity type
- * @property {Array<{entityType: string, externalId: string, reason: string}>} failures  // capped
+ * @property {Array<{entityType: string, externalId: string, reason: string}>} failures  // capped at 200
+ * @property {string|null} documentHash  // M5 (ADR-016): fingerprint of the document; never returned by the API
  * @property {string} createdAt
  * @property {string} updatedAt
  */
@@ -425,6 +458,8 @@ Tailwind is configured through the Vite plugin/CSS entry of the Tailwind version
 
 - **Table**: `shaadi-seating-<stage>`; **billing** on-demand (`PAY_PER_REQUEST`); **PITR** enabled; default encryption at rest.
 - **Keys**: `PK` (S), `SK` (S). **One GSI**: `GSI1` (`GSI1PK`, `GSI1SK`) for listing an owner's events.
+
+**Status (M5)**: `packages/persistence` implements this section. Its DynamoDB adapter is tested with the real AWS SDK client, but only against test doubles: a fake HTTP endpoint that evaluates conditions, transactions, pages and limits, and `aws-sdk-client-mock`. **It has not run against a real DynamoDB.** That check is part of M6 (§13.4), and so is the table itself.
 
 ### 5.1 Entity Keys
 
@@ -449,7 +484,7 @@ Tailwind is configured through the Vite plugin/CSS entry of the Tailwind version
 | :--- | :--- | :--- | :--- |
 | 1 | List my events | `Query GSI1 GSI1PK = OWNER#<sub>` | Eventually consistent (acceptable: UI navigates to a newly created event by ID) |
 | 2 | Get event | `GetItem EVENT#id / METADATA` | Strong |
-| 3 | Load seating snapshot | `GetItem` event (read `dataVersion` **first**), then 4 parallel `Query` on `PK = EVENT#id` with `SK begins_with` `FAMILY#`, `GUEST#`, `REL#`, `TABLE#` (paginate on `LastEvaluatedKey`) | Strong |
+| 3 | Load seating snapshot | `GetItem` event (read `dataVersion` **first**), then 4 parallel `Query` on `PK = EVENT#id` with `SK begins_with` `FAMILY#`, `GUEST#`, `REL#`, `TABLE#` (paginate on `LastEvaluatedKey`), then the event once more (§5.3) | Strong |
 | 4 | List plans / jobs / imports / history | `Query` with `SK begins_with PLAN#` / `JOB#` / `IMPORT#` / `HISTORY#` (history: `ScanIndexForward=false`, `Limit`) | Strong (plans/jobs), eventual acceptable for history |
 | 5 | Poll job | `GetItem EVENT#id / JOB#jobId` | **Strong** |
 | 6 | Load plan assignments | `Query PK = PLAN#planId` | Strong |
@@ -462,7 +497,7 @@ Per-prefix queries (pattern 3) keep snapshot loading independent of how many pla
 - **Update**: `ConditionExpression: version = :expected`, `SET version = version + 1`. The Task 1 condition `attribute_not_exists(version) OR version = :expected` was removed because it allowed blind writes to items missing a version.
 - `ConditionalCheckFailedException` / `TransactionCanceledException` with a `ConditionalCheckFailed` reason → `ConflictError` → HTTP `409 VERSION_CONFLICT` (response includes the current version).
 - **Data version (`ADR-010`)**: every write that changes seating input (guest, family, table, relationship) runs in one `TransactWriteItems` together with `UPDATE EVENT METADATA SET dataVersion = dataVersion + 1` (condition `status = ACTIVE`). Plans record `inputDataVersion`; a plan is **stale** when `inputDataVersion < event.dataVersion`.
-- **Snapshot consistency**: the loader reads `dataVersion` *before* querying entities. Any concurrent write bumps `dataVersion` after or atomically with its entity write, so a snapshot can only be labelled with an equal-or-older version — never newer — and is therefore never wrongly considered fresh.
+- **Snapshot consistency**: the loader reads `dataVersion` *before* querying entities. Any concurrent write bumps `dataVersion` after or atomically with its entity write, so a snapshot can only be labelled with an equal-or-older version — never newer — and is therefore never wrongly considered fresh. *(M5)* The loader also reads the event again afterwards. If `dataVersion` has moved on, it starts over, up to 4 times, and then answers `409`. So a snapshot always shows one state of the event.
 - **Plan mutations** (`P1` manual adjustments) all condition on `plan.version`, serializing edits per plan; this is what protects `HC-07` seat uniqueness, since seats are not separate key items.
 
 ### 5.4 Transaction Catalogue
@@ -471,12 +506,24 @@ Verified limits: `TransactWriteItems` ≤ **100 actions**, ≤ **4 MB** aggregat
 
 | Operation | Actions | Max actions |
 | :--- | :--- | :--- |
-| Create/update/delete guest, family, table or relationship | entity write + event `dataVersion` update (+ `HistoryEntry` for RSVP changes, `P1`) | 3 |
-| Batch RSVP (`FR-16`) | ≤ 50 guest updates (each `version`-conditioned) + event `dataVersion` update + history put | 52 |
-| Activate plan | event update (`activePlanId`, condition `dataVersion = :validatedVersion AND activePlanId = :previous`) + new plan `DRAFT|ARCHIVED → ACTIVE` + previous plan `ACTIVE → ARCHIVED` + history put | 4 |
-| Finalize job | job → terminal status + **either** `ConditionCheck` plan `status = DRAFT` (no activation) **or** the activation actions, whose plan update carries that same condition (a plan item is never targeted twice) + history | ≤ 5 |
-| Manual move/swap (`P1`) | plan `version` update + 1–2 assignment updates + `ConditionCheck` event `dataVersion` + history put | 5 |
-| Create job | job put + (none other) — single `PutItem` | 1 |
+| Create or update a guest | guest + event `dataVersion` update + `ConditionCheck` family exists + history (RSVP change) | 4 |
+| Delete a guest | guest + ≤ 97 relationships + event (condition `dataVersion` unchanged since the list was read) | 99 |
+| Create or update a family | family + event | 2 |
+| Change the members of a family | ≤ 50 guests + event + `ConditionCheck` family | 52 |
+| Delete a family | family + ≤ 97 guests that lose their `familyId` + event (condition as above) | 99 |
+| Create a relationship | relationship + event + 2 × `ConditionCheck` guest exists | 4 |
+| Update or delete a relationship | relationship + event | 2 |
+| Create or update a table | table + event | 2 |
+| Delete a table | table + event (condition `activePlanId`) + `ConditionCheck` active plan `version`, so that no guest is seated there meanwhile | 3 |
+| Batch RSVP (`FR-16`) | ≤ 50 guest updates or checks (each conditioned on `version`) + event `dataVersion` update + history put | 52 |
+| Create a job | job put + `ConditionCheck` event `ACTIVE` | 2 |
+| Stage a plan header | event `planCounter` update + plan put | 2 |
+| Activate a plan | event update (`activePlanId`, condition `dataVersion = :validatedVersion AND activePlanId = :previous`) + new plan `DRAFT`/`ARCHIVED → ACTIVE` (condition `version`) + previous plan `ACTIVE → ARCHIVED` + history put | 4 |
+| Finalize a job | job → terminal status + **either** `ConditionCheck` plan `status = DRAFT` (no activation) **or** the activation actions, whose plan update carries that same condition (a plan item is never targeted twice) + 1–2 history entries | 6 |
+| Manual move, swap or lock (`P1`) | plan `version` update + `ConditionCheck` event `dataVersion` + history + every changed assignment: the moved guests, and everybody at the (at most two) tables whose explanation changed | 63 |
+| Import: begin / resume / finish | import + event `dataVersion` (+ history when it finishes) | 3 |
+
+Creating, updating and marking an event for deletion, and each status change of a job or of a staged plan, are single conditional writes.
 
 `transactions.js` asserts the action count (`<= 100`) and the no-duplicate-item rule before calling DynamoDB.
 
@@ -486,8 +533,17 @@ A plan has ~400 assignment items, which cannot be written in one transaction. Pl
 
 1. **Stage header** (`OptimizeAndStagePlan`): `PutItem` plan `status = STAGING`, `expectedAssignmentCount = N`, `inputDataVersion`, `jobId`. Condition: `attribute_not_exists(PK) OR status = STAGING` (idempotent on retry).
 2. **Write assignments**: `BatchWriteItem` into `PK = PLAN#planId` in chunks of 25 with the batch-writer retry policy (§5.6). Items are deterministic (`ASSIGN#guestId`), so retries overwrite rather than duplicate. Each item also stores the optimizer's `explanationSummary` (§8.6).
-3. **Verify** (`VerifyStagedPlan`): strongly consistent `Query PLAN#planId`; require exactly `N` items; reload the current snapshot; run `validatePlan`. On success: `UpdateItem status STAGING → DRAFT` (condition `status = STAGING`), set `validationSummary.validatedAtDataVersion`. On failure: `status → ABANDONED`.
-4. **Activate** (job finalization with `activateOnSuccess`, or `POST /plans/{planId}/activate`): allowed only from `DRAFT` or `ARCHIVED`. The service reloads the current snapshot and plan, runs `validatePlan`, then executes the 4-action activation transaction (§5.4), conditioned on the `dataVersion` it validated against and on the expected previous `activePlanId`.
+3. **Verify** (`VerifyStagedPlan`): strongly consistent `Query PLAN#planId`; require exactly `N` items; reload the current snapshot; check `IV-*` and run `validatePlan`. On success: `UpdateItem status STAGING → DRAFT` (condition `status = STAGING`), set `validationSummary.validatedAtDataVersion`. On failure: `status → ABANDONED`.
+4. **Activate** (job finalization with `activateOnSuccess`, or `POST /plans/{planId}/activate`): the service reloads the current snapshot and plan and checks, in this order (`ADR-018`):
+   1. status `DRAFT`, or `ARCHIVED` with `restoreArchived: true` → otherwise `409 PLAN_NOT_ACTIVATABLE`;
+   2. `planVersion`, if the request names it → otherwise `409 VERSION_CONFLICT`;
+   3. all seats are stored → otherwise `409 PLAN_NOT_ACTIVATABLE`;
+   4. valid event data and no hard-constraint violation → otherwise `422`;
+   5. not stale, or `acceptStale: true` → otherwise `409 PLAN_STALE`.
+
+   Then it executes the activation transaction (§5.4), conditioned on the `dataVersion` it validated against and on the expected previous `activePlanId`. Activating the active plan again answers `200` and writes nothing.
+
+The header is written again on a retry (condition: still `STAGING`), and seats that an earlier attempt left behind are deleted. Steps 2 and 3 can fail in between, so staging is **repeatable, not atomic**; what makes it safe is that nobody can see or activate the plan before step 3.
 
 `STAGING` and `ABANDONED` plans are never returned with assignments, never activatable (`409 PLAN_NOT_ACTIVATABLE`) and never shown as current. Abandoned plans remain until event deletion; automated garbage collection is `P2`.
 
@@ -498,33 +554,36 @@ Verified `BatchWriteItem` facts: ≤ **25** put/delete requests and ≤ **16 MB*
 - Chunk into ≤ 25 requests; reject duplicate keys within a chunk.
 - Resend only `UnprocessedItems`, with exponential backoff and full jitter: base 50 ms, factor 2, cap 2 s, max 8 attempts per chunk.
 - Throttling errors raised by the SDK are retried by the SDK's standard retry strategy; the writer's own retries cover `UnprocessedItems`.
-- After the final attempt, return `{ written, failedKeys }` — never throw away the failure list. Callers decide: plan staging throws (Step Functions retries the idempotent task); import records failures.
+- After the final attempt, return `{ written, failedKeys }` — never throw away the failure list. Callers decide: plan staging throws `PartialWriteError` (Step Functions retries the idempotent task, §11.3); import records failures.
 - Because there are no conditions, batch writes are used only where overwriting is safe: deterministic plan-assignment items, create-only import items pre-filtered against existing keys, and deletes during cleanup.
 
 ### 5.7 Bulk Import (BatchWriteItem)
 
 `POST /api/v1/events/{eventId}/import` (body ≤ 1 MB; ≤ 500 guests, ≤ 200 families, ≤ 200 tables, ≤ 2 000 relationships per request; relationships reference guests by `externalId`):
 
-1. **Validate** the whole document (`IV-01`..`IV-06`, referential integrity within the document and against existing data). Any validation error → `422` with row-level errors; nothing is written.
-2. **Idempotency**: the client supplies `importId` (ULID). `PutItem IMPORT#importId` with `attribute_not_exists(PK)`; if it exists and is `COMPLETED`, return the stored summary (`200`). If `IN_PROGRESS`/`PARTIAL_FAILURE`, continue (resume).
-3. **Duplicate prevention**: compute deterministic IDs from `externalId`; query existing keys for the event (snapshot query); entities that already exist are **skipped** (`skippedExisting`), never overwritten. Import is **create-only** (upsert is out of scope).
-4. **Write** in dependency order (families → tables → guests → relationships) via the batch writer.
-5. **Finish**: one transaction updates `IMPORT#importId` (`COMPLETED` or `PARTIAL_FAILURE` with capped `failures`) and bumps event `dataVersion` (+ history `DATA_IMPORTED`, `P1`).
-6. **Response**: `200` with counts when fully successful, `207` with failures otherwise. **Recovery**: re-submitting the same `importId` (or the same rows under a new one) writes only the missing entities, because existing deterministic IDs are skipped.
+1. **Idempotency**: the client supplies `importId` (ULID). The stored import also keeps a hash of the document. The same ID with another document → `409 IMPORT_ID_REUSED`. If the import is `COMPLETED`, return the stored result (`200`). If it is `IN_PROGRESS` or `PARTIAL_FAILURE`, continue (resume).
+2. **Validate** the whole document (`IV-01`..`IV-06`, referential integrity within the document and against existing data, limits of the event). Any validation error → `422` with up to 200 row-level errors; nothing is written.
+3. **Duplicate prevention**: compute deterministic IDs from `externalId`; entities that already exist are **skipped** (`skippedExisting`), never overwritten. Import is **create-only** (upsert is out of scope).
+4. **Begin** (or resume): one transaction stores the import as `IN_PROGRESS` and bumps `dataVersion`, so that a job that loads half of the import is stale from the start.
+5. **Write** in dependency order (families → tables → guests → relationships) via the batch writer. A row whose family or guest could not be written is not written either (`DEPENDENCY_FAILED`).
+6. **Finish**: one transaction updates the import (`COMPLETED` or `PARTIAL_FAILURE` with capped `failures`), bumps `dataVersion` again and writes the history entry `DATA_IMPORTED` (`P1`).
+7. **Response**: `200` with counts when fully successful, `207` with failures otherwise. **Recovery**: re-submitting the same request writes only the missing entities.
+
+`POST /import/sample` runs the same steps with the sample wedding. Its import ID follows from the event and the seed, so a second click does nothing.
 
 Partially imported data is visible only as ordinary entities; because `dataVersion` changes at the end, any plan computed during an import is stale and is re-validated before activation (§5.3, §5.5).
 
 ### 5.8 Event Deletion (`P1`)
 
 1. `DELETE /events/{eventId}` → transaction: set `status = DELETING`, remove `GSI1PK/GSI1SK` (the event disappears from listings immediately). Returns `202`.
-2. The API invokes `CleanupEventFunction` **asynchronously** (Lambda async invocation retries failures automatically). It queries each plan partition and the event partition and deletes items via the batch writer, deleting `METADATA` last.
+2. The API invokes `CleanupEventFunction` **asynchronously** (Lambda async invocation retries failures automatically). It queries each plan partition and the event partition and deletes items via the batch writer, deleting `METADATA` last. It looks again until nothing is left, because a job that is still running may add records.
 3. Cleanup is idempotent and resumable; a repeated `DELETE` on a `DELETING` event re-triggers it. All other routes return `404` for `DELETING` events; jobs and imports for them are rejected.
 
 ---
 
 ## 6. REST API Contracts (`/api/v1`)
 
-All routes except `GET /api/v1/health` require `Authorization: Bearer <Cognito JWT>`; every event-scoped route verifies `event.ownerId === callerSub` (`403` otherwise) and `event.status = ACTIVE` (`404` otherwise).
+All routes except `GET /api/v1/health` require `Authorization: Bearer <Cognito JWT>`; every event-scoped route verifies `event.ownerId === callerSub` (`403` otherwise) and `event.status = ACTIVE` (`404` otherwise). Implemented in M5 (`createApi`); it has run locally only.
 
 ### 6.1 Error Envelope
 ```json
@@ -539,40 +598,78 @@ All routes except `GET /api/v1/health` require `Authorization: Bearer <Cognito J
   }
 }
 ```
-Status codes: `200`, `201`, `202` (accepted async work), `204`, `207` (partial import), `400` (malformed request), `401`/`403`, `404`, `409` (`VERSION_CONFLICT`, `DUPLICATE`, `PLAN_NOT_ACTIVATABLE`, `SEAT_LOCKED`, `TABLE_IN_ACTIVE_PLAN`), `422` (`INPUT_INVALID`, `HARD_CONSTRAINT_VIOLATION`), `500`.
+| Status | Codes |
+| :--- | :--- |
+| `400` | `MALFORMED_REQUEST` (no JSON object, unreadable path) |
+| `401` / `403` | `UNAUTHENTICATED` / `FORBIDDEN` (event of somebody else) |
+| `404` | `NOT_FOUND` (unknown, deleted or malformed ID), `ROUTE_NOT_FOUND` |
+| `405` / `413` | `METHOD_NOT_ALLOWED` / `PAYLOAD_TOO_LARGE` (64 KB; import 1 MB) |
+| `409` | `VERSION_CONFLICT`, `DUPLICATE`, `PLAN_NOT_ACTIVATABLE`, `PLAN_STALE`, `PLAN_NOT_REVIEWABLE`, `PLAN_NOT_ADJUSTABLE`, `SEAT_LOCKED`, `TABLE_IN_ACTIVE_PLAN`, `IMPORT_ID_REUSED` |
+| `422` | `INPUT_INVALID` (`details`: one entry per problem, with `code` and `field`), `HARD_CONSTRAINT_VIOLATION` (`details`: the violations) |
+| `500` | `INTERNAL_ERROR`, without internals; the log has them under the `requestId`. `WORKFLOW_START_FAILED` with the `jobId`. |
+
+`200`, `201`, `202` (accepted, work goes on), `204` (deleted) and `207` (import with missing rows) report success. Unknown fields and query parameters are errors (`422`), so that a typing mistake is not ignored silently.
 
 ### 6.2 Endpoints
 
-| Group | Method & path | Purpose | Priority |
-| :--- | :--- | :--- | :--- |
-| Health | `GET /health` | Liveness (no auth) | P0 |
-| Events | `GET /events` | List my events | P0 |
-| | `POST /events` | Create event | P0 |
-| | `GET /events/{eventId}` | Event + counts + `activePlanId` + `dataVersion` | P0 |
-| | `PATCH /events/{eventId}` | Update metadata (`version` required) | P0 |
-| | `DELETE /events/{eventId}` | Mark `DELETING`, async cleanup → `202` | P1 |
-| Families | `GET/POST /events/{eventId}/families`, `PATCH/DELETE /families/{familyId}` | CRUD (delete unlinks guests) | P0 |
-| Guests | `GET /events/{eventId}/guests` | List (filtering done client- or service-side in memory) | P0 |
-| | `POST /events/{eventId}/guests` | Create | P0 |
-| | `PATCH /events/{eventId}/guests/{guestId}` | Update incl. RSVP (`version` required) | P0 |
-| | `POST /events/{eventId}/guests/rsvp` | **Atomic batch RSVP** `{ updates: [{ guestId, rsvpStatus, version }] }`, ≤ 50 | P0 |
-| | `DELETE /events/{eventId}/guests/{guestId}` | Delete guest + its relationships in one transaction (guest + event `dataVersion` + ≤ 97 relationships ≤ 100 actions; a guest with more relationships is rejected `422` until some are removed) | P0 |
-| Relationships | `GET/POST /events/{eventId}/relationships`, `DELETE /relationships/{relationshipId}` | `POST` normalizes pair order; `409 DUPLICATE` if the pair already has a relationship | P0 |
-| Tables | `GET/POST /events/{eventId}/tables`, `PATCH/DELETE /tables/{tableId}` | `DELETE` → `409 TABLE_IN_ACTIVE_PLAN` unless `?force=true` | P0 |
-| Import | `POST /events/{eventId}/import` | JSON import (§5.7) → `200`/`207` | P0 |
-| | `GET /events/{eventId}/imports/{importId}` | Import status | P0 |
-| Optimization | `POST /events/{eventId}/feasibility` | Synchronous `checkFeasibility` report | P0 |
-| | `POST /events/{eventId}/optimize` | Start `FULL` job: `{ seed?, weights?, budget?, preserveLocked?, activateOnSuccess? }` → `202 { job }` | P0 |
-| | `POST /events/{eventId}/reoptimize` | Start job: `{ mode: 'INCREMENTAL'|'FULL', baselinePlanId?, ... }` (baseline defaults to `activePlanId`) → `202` | P0 |
-| | `GET /events/{eventId}/jobs/{jobId}` | Poll (strongly consistent) | P0 |
-| Plans | `GET /events/{eventId}/plans` | List plans (metadata, incl. `isStale`) | P0 |
-| | `GET /events/{eventId}/plans/{planId}` | Plan + assignments (only `DRAFT`/`ACTIVE`/`ARCHIVED`) | P0 |
-| | `POST /events/{eventId}/plans/{planId}/activate` | Re-validate + activate (§5.5) | P0 |
-| | `POST /events/{eventId}/plans/{planId}/validate` | Validate against current data (drift detection) | P0 |
-| | `POST /events/{eventId}/plans/{planId}/adjustments` | `{ type: 'MOVE'|'SWAP'|'TOGGLE_LOCK', ..., planVersion }` | P1 |
-| History | `GET /events/{eventId}/history?limit=&cursor=` | Paginated audit log | P1 |
+All paths below `/events` are relative to `/events/{eventId}`.
 
-Server-side bounds: `budget` values are clamped to server maxima; clients cannot set the safety timeout. All routes are designed for p95 latency `< 3 s`; nothing runs the optimizer synchronously.
+| Group | Method & path | Purpose and contract | Priority |
+| :--- | :--- | :--- | :--- |
+| Health | `GET /health` | Liveness (no sign-in) → `{ status: 'ok' }` | P0 |
+| Events | `GET /events` | My events, newest first → `{ events, nextCursor }` | P0 |
+| | `POST /events` | `{ name, eventDate, venueName?, defaultTableCapacity?, optimizerDefaults? }` → `201 { event }` | P0 |
+| | `GET /events/{eventId}` | → `{ event, counts }`; `event` has `activePlanId` and `dataVersion` | P0 |
+| | `PATCH /events/{eventId}` | `{ version, ... }` → `{ event }`. Does not make plans stale. | P0 |
+| | `DELETE /events/{eventId}` | → `202 { eventId, status: 'DELETING' }`, cleanup in the background; repeatable | P1 |
+| | `GET …/summary` | → `{ summary }`: guests by status and need, seats by zone, relationships, active plan | P0 |
+| Families | `GET …/families?side=&search=`, `POST …/families` | List, create | P0 |
+| | `GET`, `PATCH`, `DELETE …/families/{familyId}` | `GET` includes the members; `DELETE` unlinks them (≤ 97) | P0 |
+| | `POST …/families/{familyId}/members` | Add and remove up to 50 guests, all or nothing; each with its `version` | P0 |
+| Guests | `GET …/guests?rsvpStatus=&familyId=&requiresWheelchair=&requiresWarmSeating=&search=` | → `{ guests }`; `familyId=none` finds guests without a family | P0 |
+| | `POST …/guests` | → `201 { guest }`; without `rsvpStatus` the guest is `CONFIRMED` | P0 |
+| | `GET`, `PATCH …/guests/{guestId}` | `PATCH` needs `version` | P0 |
+| | `POST …/guests/rsvp` | **Atomic batch RSVP** `{ updates: [{ guestId, rsvpStatus, version }] }`, ≤ 50 → `{ guests, impact }`; `impact` names the seats that the active plan holds in vain and the guests it does not seat | P0 |
+| | `DELETE …/guests/{guestId}` | Deletes the guest with all relationships (≤ 97, otherwise `422`) → `204` | P0 |
+| Relationships | `GET …/relationships?guestId=&type=`, `POST …/relationships` | `POST` normalizes the pair; `409 DUPLICATE` if it already has a relationship | P0 |
+| | `GET`, `PATCH`, `DELETE …/relationships/{relationshipId}` | `PATCH`: `type`, `priority`, `notes`; the two guests cannot be changed | P0 |
+| Tables | `GET …/tables?zone=`, `POST …/tables` | Without `capacity`, the event's `defaultTableCapacity` is used | P0 |
+| | `GET`, `PATCH`, `DELETE …/tables/{tableId}` | `DELETE` → `409 TABLE_IN_ACTIVE_PLAN` if guests are seated there, unless `?force=true` | P0 |
+| Import | `POST …/import` | JSON import (§5.7) → `200`/`207 { import }` | P0 |
+| | `POST …/import/sample` | `{ seed?, importId? }`: the 400-guest sample wedding → `200`/`207 { import }` | P0 |
+| | `GET …/imports/{importId}` | Import status | P0 |
+| Optimization | `POST …/feasibility` | `{ preserveLocked? }` → `{ inputDataVersion, report }`; computed at once, nothing is stored | P0 |
+| | `POST …/optimize` | Start a `FULL` job: `{ seed?, weights?, budget?, preserveLocked?, activateOnSuccess? }` → `202 { job }`. The active plan, if any, provides locks and the difference. | P0 |
+| | `POST …/reoptimize` | Start a job: the same options and `{ mode?: 'INCREMENTAL'\|'FULL', baselinePlanId? }` (default: `INCREMENTAL` from the active plan) → `202 { job }`. Without a usable baseline `422`: `BASELINE_REQUIRED`, `UNKNOWN_PLAN_REFERENCE`, `BASELINE_NOT_USABLE` | P0 |
+| | `GET …/jobs`, `GET …/jobs/{jobId}` | List newest first; poll one job (strongly consistent) | P0 |
+| Plans | `GET …/plans?status=` | Verified plans without seats, newest first, with `isStale` | P0 |
+| | `GET …/plans/active`, `GET …/plans/{planId}` | → `{ plan, assignments }`; `assignments` is `null` for `STAGING` and `ABANDONED` | P0 |
+| | `GET …/plans/{planId}/assignments` | → `{ planId, planVersion, assignments }` | P0 |
+| | `GET …/plans/{planId}/diff?baselinePlanId=` | `PlanDiff` with details (§8.6) against the plan it was derived from, or another one | P0 |
+| | `POST …/plans/{planId}/validate` | Validate against the current data → `isValid`, `isStale`, `isComplete`, `violations`, `scoreBreakdown`; nothing is stored | P0 |
+| | `POST …/plans/{planId}/activate` | `{ planVersion?, acceptStale?, restoreArchived? }` → `{ plan }` (§5.5) | P0 |
+| | `POST …/plans/{planId}/adjustments` | `{ type: 'MOVE', guestId, toTableId, toSeatNumber }`, `{ type: 'SWAP', guestIdA, guestIdB }` or `{ type: 'TOGGLE_LOCK', guestId, isLocked? }`, each with `planVersion` (§10.3) | P1 |
+| History | `GET …/history` | Newest first → `{ entries, nextCursor }` | P1 |
+
+- **Pages**: events, plans, jobs and history take `limit` (default 50, at most 100) and `cursor`. The status filter of plans works within a page, so a page can be short; only `nextCursor: null` means the end. Guests, families, tables and relationships come completely (at most 1 000, 500, 200 and 5 000 per event).
+- **Changes**: `PATCH` needs the `version` that the client has seen. A request that changes nothing answers `200` and writes nothing, so the data version stays.
+- **Imported IDs**: creating a record with an `externalId` gives it the same ID as an import would (`ADR-011`), so neither can duplicate the other.
+- **Job outcomes are not errors**: a job that ends as `INFEASIBLE`, `NO_SOLUTION_FOUND` or `INVALID_INPUT` is read with `200`. `feasibilityReport`, `diagnostics` and `errorCode` explain it. Warnings are in `diagnostics.warnings`.
+- **Bounds**: `budget` values are reduced to the server maxima (10 restarts, 500 000 iterations per restart, 200 000 incremental and plateau iterations, 20 000 repair steps). Clients cannot set the safety timeout. All routes are designed for p95 latency `< 3 s`; no request runs the optimizer.
+
+### 6.3 Layers of the Backend
+
+| Layer | Responsibility |
+| :--- | :--- |
+| `handlers/http/router.js` | Route, caller, body size and JSON, error → response, one log line per request. Knows no use case. |
+| `handlers/http/routes/*` | One line per route: which service function gets which input, and the success status. |
+| `services/*Service.js` | One use case per function: access to the event, input checks, reading, deciding, one write. |
+| `services/optimizationWorkflow.js` | The five workflow tasks (§11.3). `handlers/stepFunctions/taskHandlers.js` adds ID checks and logs. |
+| `services/planReview.js`, `planActivation.js` | The only place where stored plans are judged and cleared for activation; used by verification, activation, validation and adjustment. |
+| `validation/*` | Turn request bodies into known fields, with the `IV-*` rules of the domain. |
+| Repositories (`@shaadi/persistence`) | Conditions and transactions (§5). They return domain objects and domain errors. |
+
+Everything that a response needs is read **before** the write. If a read failed afterwards, the client would get an error although the change was saved.
 
 ---
 
@@ -609,7 +706,7 @@ Builds a canonical `ValidationContext` (callers pass an IV-valid snapshot) and r
 
 Accepts `MOVE` (`{ type: 'MOVE', guestId, toTableId, toSeatNumber }`), `SWAP` (`{ type: 'SWAP', guestIdA, guestIdB }`), or `TOGGLE_LOCK` (`{ type: 'TOGGLE_LOCK', guestId, isLocked? }`). Checks lock and input errors (`UNKNOWN_ADJUSTMENT_TYPE`, `MISSING_FIELD`, `GUEST_NOT_ASSIGNED`, `GUEST_ASSIGNMENT_AMBIGUOUS`, `GUEST_LOCKED`, `SEAT_LOCKED`, `SAME_GUEST`), applies the change to a canonical copy, and runs full `validatePlan` before/after (measured at `1.699 ms` median on 400 guests, making table-local incremental validation unnecessary). Returns `{ isValid, errors, violations, introducedViolations, assignments, affectedTableIds, scoreBreakdown }`.
 
-**Explanations are not updated**: the returned `assignments` still carry the `explanations` and the `explanationSummary` from before the adjustment. These can now be wrong for the guests who moved, and for their family and friends at the tables involved. The service that stores an adjustment (`FR-11`, §10.3) must clear or rebuild them first.
+**Explanations are not updated**: the returned `assignments` still carry the `explanations` and the `explanationSummary` from before the adjustment. These can now be wrong for the guests who moved, and for their family and friends at the tables involved. The adjustment service of the backend (`FR-11`, §10.3) therefore rebuilds them with the optimizer's `explainAssignments` before it stores the result.
 
 ---
 
@@ -758,6 +855,7 @@ Seats are assigned per table, using the domain's `getTableSeatSlots`:
   - There is no length limit. On the sample wedding the median and maximum are 53 and 193 characters in `FULL` mode, and 107 and 247 in `INCREMENTAL` mode, where most guests also have `PRESERVED_FROM_PREVIOUS_PLAN`.
 
   Tags and summaries are built after the winning candidate has been selected, so they cannot affect feasibility, assignments or scores.
+- **Stored plans** *(M5)*: `explainAssignments({ snapshot, assignments, baselineAssignments? })` gives the explanations for any valid plan, with the same code. The backend uses it after a manual adjustment. A test shows that it returns exactly what the optimizer returned for the same plan.
 - **`PlanDiff`** (`computePlanDiff`, exported) has two parts:
   - `summary`, stored as `SeatingPlan.diffSummary`: counts for `added`, `removed`, `moved`, `reseated` and `unchanged`, plus `unlockedDueToInvalidity` (guest IDs) and `churnRate = moved / |guests in both plans|` (0 when no guest is in both).
   - `details`: the `added`, `removed` and `unchanged` guest IDs, plus `moved[] { guestId, fromTableId, toTableId, fromSeatNumber, toSeatNumber }` and `reseated[] { guestId, tableId, fromSeatNumber, toSeatNumber }`.
@@ -794,6 +892,7 @@ Seats are assigned per table, using the domain's `getTableSeatSlots`:
   | :--- | :--- | :--- | :--- | :--- | :--- |
   | `2.6 ms` | `21.7 ms` | `285.0 ms` | `2.7 ms` | `3.7 ms` | `2.0 ms` |
 - **`INCREMENTAL`** (`AC-06` scenario), 10 seeds: median `29.7 ms`, p95 `40.0 ms`; at least `99.49%` of unaffected guests kept; score gain `+0.02` to `+0.41`.
+- **Repeated in M5** (same laptop, `npm run bench:optimizer`): iterations, scores and kept guests are identical for every seed. Times were higher: `FULL` median `382.1 ms`, p95 `404.6 ms`; `INCREMENTAL` median `32.7 ms`, p95 `73.0 ms`. The committed M4 code, run in turn with the M5 code on the same evening, was slower too (medians of three runs `349.7`–`392.9 ms`, against `392.3`–`429.5 ms` for M5).
 - **Memory**: peak process RSS `131.2 MiB` (the whole Node.js process); heap used at most `53.5 MiB`.
 - **Known weak cases**:
   1. Greedy traps depend on the bounded backtracking. If `maxRepairSteps` is too small, the result is `NO_SOLUTION_FOUND` with `searchCompleted: false`.
@@ -811,7 +910,7 @@ Seats are assigned per table, using the domain's `getTableSeatSlots`:
   - `preserveLocked` (default `true`);
   - `safetyTimeoutMs`, `now`, `planId`, `timestamp`;
   - `annealing { initialAcceptance, finalTemperatureRatio, calibrationSamples, moveMix }`.
-- Also exported: `OPTIMIZER_OUTCOME`, `MAX_DIAGNOSTIC_GUESTS`, `DEFAULT_ANNEALING`, `DEFAULT_SEED`, `OPTIMIZER_VERSION`, `resolveOptimizerOptions`, `Mulberry32`, `createPrng`, `deriveRestartSeed`, `RESTART_SEED_STEP`, `computePlanDiff`.
+- Also exported: `OPTIMIZER_OUTCOME`, `MAX_DIAGNOSTIC_GUESTS`, `DEFAULT_ANNEALING`, `DEFAULT_SEED`, `OPTIMIZER_VERSION`, `resolveOptimizerOptions`, `Mulberry32`, `createPrng`, `deriveRestartSeed`, `RESTART_SEED_STEP`, `computePlanDiff`, `explainAssignments` (M5).
 - **Fields in every result**:
   - `outcome`, `mode`, `optimizerVersion`;
   - `feasibility`: the `checkFeasibility` report;
@@ -834,7 +933,7 @@ Seats are assigned per table, using the domain's `getTableSeatSlots`:
 ## 9. RSVP Re-Optimization (`reoptimizer.js`)
 
 ### Mode A — `INCREMENTAL` (default)
-1. **Baseline**: `baselineAssignments` (required) and the current snapshot. An optional `baselinePlan { id, inputDataVersion }` adds `result.baseline { planId, inputDataVersion, currentDataVersion, stale }` (via the domain's `isPlanStale`). If the baseline claims a newer `dataVersion` than the snapshot, a `BASELINE_NEWER_THAN_SNAPSHOT` warning is added. In M5 the backend chooses `baselinePlanId`: by default `event.activePlanId`, which must be `ACTIVE`, `DRAFT` or `ARCHIVED`.
+1. **Baseline**: `baselineAssignments` (required) and the current snapshot. An optional `baselinePlan { id, inputDataVersion }` adds `result.baseline { planId, inputDataVersion, currentDataVersion, stale }` (via the domain's `isPlanStale`). If the baseline claims a newer `dataVersion` than the snapshot, a `BASELINE_NEWER_THAN_SNAPSHOT` warning is added. The backend chooses `baselinePlanId`: by default `event.activePlanId`; a named plan must be `ACTIVE`, `DRAFT` or `ARCHIVED`.
 2. **Feasibility**: `F1`–`F8` run with valid locks pre-placed. An RSVP surge above capacity returns `INFEASIBLE` and does not change the baseline.
 3. **Lock audit** (`auditLockedAssignments`): invalid locks are unlocked, with a `LOCKED_ASSIGNMENT_UNLOCKED` warning that gives the reason, and listed in `PlanDiff.unlockedDueToInvalidity`. Valid locks are pinned (`preserveLocked`, default true).
 4. **Prune and audit** (`retainBaseline`): baseline entries are processed in canonical order, using the first entry per guest.
@@ -900,10 +999,49 @@ sequenceDiagram
 1. `POST /guests/rsvp` with a family's 4 guests → one transaction (4 guest updates + `dataVersion` bump + history) → active plan becomes stale.
 2. Dashboard shows "Plan out of date — 4 newly confirmed guests unseated" (from `/validate`).
 3. `POST /reoptimize { mode: 'INCREMENTAL' }` → job → `DRAFT` plan with `diffSummary`.
-4. Planner reviews the diff summary and activates (`POST /plans/{planId}/activate`).
+4. Planner reviews the diff summary and activates (`POST /plans/{planId}/activate`), or the job was started with `activateOnSuccess`.
+
+If an activation with `activateOnSuccess` is refused (for example because the data changed again), the job is still `SUCCEEDED`: the plan stays a `DRAFT`, and `job.diagnostics.activation` has the reason.
 
 ### 10.3 Manual Adjustment (`P1`)
-Client preview via `validateAdjustment` → `POST /adjustments { ..., planVersion }` → service loads snapshot + assignments (strong), applies, runs `validatePlan` → `422` on violation, otherwise the 5-action transaction (§5.4) → `200 { updatedAssignments, scoreBreakdown, planVersion }`; `409` on version mismatch.
+Client preview via `validateAdjustment` → `POST /adjustments { ..., planVersion }` → the service loads snapshot, plan and baseline (strong), applies the change, runs `validatePlan`, rebuilds the explanations of everybody at the affected tables and the figures of the plan (score, validation, difference) → one transaction (§5.4) → `200 { planId, planVersion, scoreBreakdown, diffSummary, validationSummary, affectedTableIds, updatedAssignments }`.
+
+- A `MOVE` or `SWAP` must lead to a plan **without any violation**. Otherwise `422`; each violation says with `introduced` whether this change caused it.
+- A `TOGGLE_LOCK` moves nobody, so it is also possible in a plan that the latest RSVP changes made invalid. Planners lock seats before re-optimizing.
+- `409`: outdated `planVersion`, `SEAT_LOCKED` (guest or target seat), `PLAN_NOT_ADJUSTABLE` (only `DRAFT` and `ACTIVE` plans can be adjusted).
+- A change that changes nothing answers `200` without a write.
+
+### 10.4 Backend Performance with 400 Guests (measured in M5, local)
+
+`npm run measure:backend` plays the planner's workflow on the sample wedding, 20 rounds after 3 warm-up rounds, and checks every result. Environment: Node `v24.16.0`, Windows 11, Intel i5-1340P, nothing else running. Everything runs in one process with the table **in memory**, so the times are the computing time of the backend. They contain **no network, DynamoDB, Lambda or Step Functions**; those are measured in M6. The numbers of table requests do not depend on the computer.
+
+| Operation | Median | p95 | Reads | Writes |
+| :--- | ---: | ---: | ---: | ---: |
+| Create an event | `0.26 ms` | `0.38 ms` | 0 | 1 |
+| Import the sample wedding (698 records) | `19.78 ms` | `35.83 ms` | 7 | 31 |
+| Load the snapshot | `3.03 ms` | `7.08 ms` | 6 | 0 |
+| List 440 guests (181 KB) | `3.26 ms` | `6.86 ms` | 2 | 0 |
+| Create / update / delete a guest | `0.45` / `0.12` / `0.66 ms` | `0.72` / `0.23` / `1.12 ms` | 2 / 2 / 4 | 1 |
+| Create / update / delete a table | `0.17` / `0.10` / `0.06 ms` | `0.33` / `0.21` / `0.17 ms` | 2 | 1 |
+| Feasibility report | `4.16 ms` | `8.75 ms` | 7 | 0 |
+| **`FULL` job**, request to stored result | `409.01 ms` | `502.16 ms` | 28 | 25 |
+| — of which solver | `387.28 ms` | `475.63 ms` | | |
+| — of which storing the plan and 400 seats | `2.84 ms` | `6.17 ms` | | |
+| Read a plan with 400 seats (202 KB) | `3.98 ms` | `6.04 ms` | 3 | 0 |
+| Validate a plan | `7.06 ms` | `11.36 ms` | 9 | 0 |
+| Activate a plan | `8.24 ms` | `15.91 ms` | 10–11 | 1 |
+| RSVP batch, 9 guests | `2.52 ms` | `4.09 ms` | 11 | 1 |
+| **`INCREMENTAL` job** | `60.54 ms` | `81.26 ms` | 34 | 25 |
+| — of which solver | `31.60 ms` | `48.96 ms` | | |
+| RSVP batch → job → activated plan | `79.62 ms` | `106.49 ms` | | |
+| Difference of two plans | `5.54 ms` | `8.27 ms` | 5 | 0 |
+| Swap two guests by hand | `16.07 ms` | `25.04 ms` | 10 | 1 |
+| Lock a seat | `16.56 ms` | `25.99 ms` | 10 | 1 |
+| Delete the event (more than 1 500 records) | `3.05 ms` | `8.99 ms` | 6 | 63 |
+
+All plans were complete and without a violation (`FULL` score median `73.54`); at least `98.99%` of the unaffected guests kept their table. The process used at most `219 MiB`.
+
+**For M6**: the batches of an import or of a staged plan are written one after the other, so their 29 and 16 requests add up with DynamoDB's latency. A query of 440 guests fits one page of 1 MB.
 
 ---
 
@@ -938,7 +1076,7 @@ Verified against official AWS documentation on 2026-12-17/18 (see the Task 2 ent
 | Lambda sync payload | 6 MB request / 6 MB response | API responses < 1 MB (400-guest plan ≈ 0.2–0.4 MB est.) |
 | Lambda package | 50 MB zipped (direct upload), 250 MB unzipped | esbuild bundles, expected < 5 MB |
 | Step Functions state input/output | 256 KiB | < 8 KB per state (IDs + outcome codes only; `AC-11`) |
-| DynamoDB `TransactWriteItems` | 100 actions, 4 MB, no duplicate item | ≤ 52 actions |
+| DynamoDB `TransactWriteItems` | 100 actions, 4 MB, no duplicate item | ≤ 99 actions (§5.4), checked in the code |
 | DynamoDB `BatchWriteItem` | 25 requests, 16 MB, not atomic, no conditions | 25-item chunks + retries (§5.6) |
 | DynamoDB item size | 400 KB | Job reports capped at 64 KB; history details at 32 KB |
 | DynamoDB GSI reads | Eventually consistent only | GSI used only for event listing |
@@ -950,11 +1088,12 @@ Verified against official AWS documentation on 2026-12-17/18 (see the Task 2 ent
 - **State contracts** (everything else is in DynamoDB):
   - Execution input: `{ "jobId", "eventId" }` (mode and options are read from the job item).
   - `LoadAndCheckFeasibility` → `{ "check": "FEASIBLE"|"INFEASIBLE"|"INVALID_INPUT", "inputDataVersion" }`
-  - `OptimizeAndStagePlan` → `{ "solve": "STAGED"|"NO_SOLUTION_FOUND"|"INFEASIBLE", "planId"?, "assignmentCount"? }`
+  - `OptimizeAndStagePlan` → `{ "solve": "STAGED"|"NO_SOLUTION_FOUND"|"INFEASIBLE"|"INVALID_INPUT", "planId"?, "assignmentCount"? }`
   - `VerifyStagedPlan` → `{ "verify": "VERIFIED"|"INPUT_CHANGED"|"INVALID" }` — `VERIFIED`: complete and valid against current data (plan `DRAFT`, flagged stale if `dataVersion` moved on); `INPUT_CHANGED`: data changed during the run and the plan is no longer valid; `INVALID`: incomplete or invalid although data did not change (an optimizer/persistence bug). The latter two set the plan `ABANDONED`.
   - Each task's result is merged with `ResultSelector`/`ResultPath` so only these fields (from `$.Payload`) are carried forward.
-- **Retries**: every Lambda task retries `Lambda.ServiceException`, `Lambda.AWSLambdaException`, `Lambda.SdkClientException`, `Lambda.TooManyRequestsException` (interval 2 s, backoff 2.0, max 3 attempts). Handlers are **idempotent**: deterministic `planId`, conditional status transitions that accept "already in target state", deterministic assignment keys.
-- **Failure handling**: `Catch States.ALL` on every task → `MarkJobFailed` (records `errorCode`, sets any `STAGING` plan to `ABANDONED`) → `Fail` state. `FinalizeJob` maps business outcomes: `INVALID_INPUT`, `INFEASIBLE`, `NO_SOLUTION_FOUND`, `SUCCEEDED`, or `FAILED` with `errorCode` `INPUT_CHANGED_DURING_RUN` / `VERIFICATION_FAILED`.
+- **Retries**: every Lambda task retries `Lambda.ServiceException`, `Lambda.AWSLambdaException`, `Lambda.SdkClientException`, `Lambda.TooManyRequestsException` (interval 2 s, backoff 2.0, max 3 attempts). **M6 must add `PartialWriteError`** to this list: it means that not all seats of a plan could be written, and repeating the task completes them. The local runner already does so. Handlers are **idempotent**: deterministic `planId`, conditional status transitions that accept "already in target state", deterministic assignment keys.
+- **Failure handling**: `Catch States.ALL` on every task → `MarkJobFailed` (records `errorCode` `WORKFLOW_TASK_FAILED`, or `WORKFLOW_TIMEOUT` for `States.Timeout`; sets any `STAGING` plan to `ABANDONED`) → `Fail` state. `FinalizeJob` maps business outcomes: `INVALID_INPUT`, `INFEASIBLE`, `NO_SOLUTION_FOUND`, `SUCCEEDED`, or `FAILED` with `errorCode` `INPUT_CHANGED_DURING_RUN` / `VERIFICATION_FAILED`.
+- **Status in M5**: all five tasks are implemented and tested (`createWorkflowTasks`). `backend/src/local/localWorkflow.js` runs them with the transitions above, in one process. The state machine definition itself follows in M6. Until then `executionArn` is `null`.
 - **Start failures**: if `StartExecution` fails after the job item was written, the API marks the job `FAILED` (`WORKFLOW_START_FAILED`) and returns `500`.
 - **Why Step Functions is meaningful here**: it orchestrates validation → branching on feasibility → compute → verification → finalization, isolates the heavy compute from the 30 s API path, provides per-step retries, and gives an auditable execution history per job (useful in the demo video).
 
@@ -965,8 +1104,8 @@ DynamoDB transactions are authorized on their **underlying item actions** (verif
 | Principal | Permissions |
 | :--- | :--- |
 | `ApiFunction` | `dynamodb:GetItem, Query, PutItem, UpdateItem, DeleteItem, ConditionCheckItem, BatchWriteItem` on the table; `dynamodb:Query` on `GSI1`; `states:StartExecution` on `OptimizationWorkflow`; `lambda:InvokeFunction` on `CleanupEventFunction` (`P1`). |
-| Workflow task functions | `GetItem, Query, PutItem, UpdateItem, ConditionCheckItem` (+ `BatchWriteItem` for `OptimizeAndStagePlan`) on the table only. |
-| `CleanupEventFunction` | `Query, BatchWriteItem, DeleteItem, UpdateItem` on the table. |
+| Workflow task functions | `GetItem, Query, PutItem, UpdateItem, ConditionCheckItem` (+ `BatchWriteItem` for `OptimizeAndStagePlan` and `MarkJobFailed`) on the table only. |
+| `CleanupEventFunction` | `GetItem, Query, BatchWriteItem` on the table. |
 | State machine role | `lambda:InvokeFunction` on the five workflow functions only; CloudWatch Logs delivery if execution logging is enabled. |
 
 ### 11.5 AWS Console vs. AWS CLI / SAM CLI Responsibilities
@@ -987,11 +1126,11 @@ DynamoDB transactions are authorized on their **underlying item actions** (verif
 
 ## 12. Security Architecture
 
-- **Authentication**: Cognito JWT verified by the HTTP API authorizer before Lambda runs.
+- **Authentication**: Cognito JWT verified by the HTTP API authorizer before Lambda runs. Without verified claims the API answers `401`, so a deployment without the authorizer is closed, not open. The local backend uses fixed tokens instead (§2.2); Cognito follows in M6.
 - **Authorization**: `callerSub` from `requestContext.authorizer.jwt.claims.sub`; every event-scoped operation loads the event and checks `ownerId`.
 - **Input validation**: request schemas, size limits (import ≤ 1 MB, batch RSVP ≤ 50), `IV-*` rules, budget clamping.
 - **Least-privilege IAM** (§11.4); no wildcard resources except where a service requires it.
-- **Data protection**: TLS in transit; DynamoDB encryption at rest; no secrets in the repo (Cognito pool/client IDs are public configuration). Guest names and dietary notes are personal data: logs contain IDs, never names or notes.
+- **Data protection**: TLS in transit; DynamoDB encryption at rest; no secrets in the repo (Cognito pool/client IDs are public configuration). Guest names and dietary notes are personal data: logs and history entries contain IDs, never names or notes. The logger drops fields that are not on its list (tested with the sample wedding).
 
 ---
 
@@ -999,9 +1138,9 @@ DynamoDB transactions are authorized on their **underlying item actions** (verif
 
 > **Verification policy**: tests are reported as passing only after they have actually been executed against implemented code.
 >
-> As of the M4 finalization, Layers 1–7 and 9 are implemented and passing (`34` files, `248` tests: domain `44`, validator `54`, optimizer `150`), including all of Layer 5. Layer 8 was run locally with `npm run bench:optimizer`; the Lambda repeat is planned for M6. Layers 10–14 remain planned for M5–M8.
+> As of M5, Layers 1–7 and 9–11 are implemented and passing (`63` files, `890` tests: domain `47`, validator `54`, optimizer `158`, persistence `269`, backend `362`). Layer 10 has only met test doubles; the check against the actual DynamoDB service is deferred to M6 (§13.4). Layer 8 was run locally with `npm run bench:optimizer`; the Lambda repeat is planned for M6. Layers 12–14 remain planned for M6–M8.
 
-Installed through M4 (M4 added no dependencies): ESLint 10 (`eslint`, `@eslint/js`, `globals`), Vitest 5 (`vitest`), `fast-check` (`^5.0.1`). Planned for M5+: `aws-sdk-client-mock`, React Testing Library + jsdom, Playwright, optional DynamoDB Local (Docker).
+Installed: ESLint 10 (`eslint`, `@eslint/js`, `globals`), Vitest 5 (`vitest`), `fast-check` (`^5.0.1`), `aws-sdk-client-mock` (`^4.1.0`, M5). Planned: React Testing Library + jsdom (M7), Playwright (M8).
 
 **Always `await fc.assert(...)`** in an `async` test: in `fast-check` 5 it returns a promise, even for synchronous properties. Without the `await`, a failing property becomes an unhandled rejection: the run still exits with code `1`, but the test itself is listed as passed. ESLint enforces the `await` in every JavaScript file, also for `fc.sample` and `fc.statistics`. It recognises the calls by the name `fc`, so it also requires the import form `import * as fc from 'fast-check'`.
 
@@ -1029,8 +1168,8 @@ Optimizer test files (M4):
 | 7 | **Determinism** | Vitest | Same seed → deep-equal output (in-process and in a child process); shuffled input → same output; different seeds → valid outputs; `SAFETY_TIMEOUT` sets `deterministic: false` (injected clock). | M4 |
 | 8 | **400-guest benchmark** | Node script (`npm run bench:optimizer`) | Sample wedding, `FULL` and `INCREMENTAL`: median and p95 compute time over ≥ 5 seeds, iterations, score, `terminationReason`; record Node version and machine. Results are logged in `DEVELOPMENT_LOG.md` only when actually run; compared against `NFR-01`/`NFR-02` targets; used to set `OD-01` budgets. Repeat on the deployed Lambda in M6. | M4, M6 |
 | 9 | **Incremental RSVP** | Vitest | `AC-06` scenario; locked-invalid cases; newly confirmed wheelchair+warm guest requiring repair; surge above capacity → `INFEASIBLE`; churn metric correctness. | M4 |
-| 10 | **DynamoDB repository** | Vitest + `aws-sdk-client-mock`; optional DynamoDB Local | Key builders; conditional expressions; `409` mapping; transaction builders (≤ 100 actions, no duplicate items); batch writer chunking, `UnprocessedItems` retry/backoff with fake timers, failure reporting; staged plan state machine (`STAGING → DRAFT → ACTIVE`, `ABANDONED` never activatable); import idempotency/resume. | M5 |
-| 11 | **Backend integration** | Vitest (in-memory repositories + mocked SFN) | Route auth (`401`/`403`), ownership, validation errors (`400`/`422`), batch RSVP atomicity (`AC-07`), activation re-validation (`AC-09`), Step Functions task handlers: idempotent retries, outcome mapping, payload size `< 8 KB` (`AC-11`), mid-staging failure (`AC-08`). | M5 |
+| 10 | **DynamoDB repository** | Vitest, fast-check, `aws-sdk-client-mock`; the actual DynamoDB service in M6 (§13.4) | One contract for the table port and all repositories, run on the in-memory table and on the DynamoDB adapter (real SDK client, fake HTTP endpoint): conditions, `409` mapping, transactions (all or nothing, ≤ 100 actions, no duplicate items), pages, snapshot consistency, staged plans (`STAGING → DRAFT → ACTIVE`, `ABANDONED` never activatable), import resume, purge. Property-based: both adapters answer random sequences of operations alike. Unit: the exact SDK requests, batch writer chunking, `UnprocessedItems` retry and backoff with an injected clock, failure reporting. | M5, M6 |
+| 11 | **Backend integration** | Vitest, fast-check (in-memory table, in-process workflow) | Every route with `401`, `403` and `404`; validation errors (`400`/`422`) that write nothing; batch RSVP atomicity (`AC-07`); import idempotency and resume (`AC-10`); activation checks (`AC-09`); tasks: repetition, outcome mapping, payload size (`AC-11`), failures during staging (`AC-08`). **Fault injection**: each single database call of an operation fails in turn, once before and once after it took effect; the result is always complete or unchanged, and never a false success. The planner's workflow from an empty event to a manual adjustment, also on the DynamoDB adapter. The 400-guest wedding. Property-based: random sequences of requests keep the event consistent. Local server over HTTP. | M5 |
 | 12 | **Frontend component** | Vitest + RTL | Table card occupancy/zone/wheelchair badges (icon + text), filters, feasibility banner per outcome status, job polling states, import dialog errors, diff summary; accessibility queries by role/label. | M7 |
 | 13 | **AWS integration** | Script/Vitest against a deployed **dev** stack | `sam validate --lint`; authenticated CRUD; import sample wedding; run optimization end-to-end through Step Functions; verify terminal status, DynamoDB items, CloudWatch logs; deliberately infeasible event → `INFEASIBLE`; measure deployed timings. | M6 |
 | 14 | **End-to-end** | Playwright | Sign in → create event → load sample wedding → optimize → dashboard shows 400 seated → confirm a late family → incremental re-optimize → activate → verify diff. This flow is also the demo-video script (`DR-03`). | M8 |
@@ -1045,6 +1184,38 @@ Optimizer test files (M4):
 6. **Re-run relevant tests** — the affected package's tests.
 7. **Run broader tests** when the fix touches shared code (`domain`, `validator`, persistence keys) or contracts: full workspace tests, determinism and benchmark suites.
 8. **Update documentation** — record the issue, cause, fix and actual test results in `DEVELOPMENT_LOG.md`; update requirements/architecture if behaviour or contracts changed.
+
+### 13.2 Reproducible Test IDs
+
+The seating depends on the entity IDs, because the optimizer sorts its input by ID (§8.2). With random IDs, a backend test sees another seating in every run, and a failure cannot be repeated. Therefore:
+
+- `createTestBackend` (`packages/backend/test/helpers/backend.js`) injects `createTestIds()`: the ID generator of production, with a fixed time and a counter instead of random bits. The n-th ID of a test is the same in every run and on every computer. IDs of imported records follow from the event ID, so they are fixed too.
+- Every test backend has its own generator, clock and table. Nothing is shared between tests, so their order does not matter.
+- Records that a test stores directly take their ID from `backend.newId`.
+- The property test draws the seed of its IDs from `fast-check`. So it still sees many different seatings, and a failure can be repeated with the printed input.
+- **Production is unchanged**: without an injected generator, `createIdGenerator` uses the current time and `crypto.getRandomValues`.
+
+`packages/backend/test/unit/reproducibleTests.test.js` checks all of this. The other packages already used fixed IDs. Request IDs stay random; they are not stored.
+
+### 13.3 Smoke Test
+
+`npm run smoke:backend` starts `dev-server.js` as a developer would, on a free port, and works through the API over HTTP: 19 steps on an empty server (sign-in, access, validation, all record types, job, activation, late RSVP, re-optimization, locks, moves, history, infeasible event, deletion) and 6 steps with the sample wedding. It needs no preparation, stops its servers and exits with `1` on the first difference of a part.
+
+### 13.4 DynamoDB Verification in M6
+
+**Decision (project owner, 2026-12-18)**: the DynamoDB adapter is verified in M6 against the **actual DynamoDB service**, through the AWS SDK, on a **temporary development table** in the project's AWS account. Docker, Java and DynamoDB Local are not installed. Until then, the adapter counts as unverified.
+
+- **Scope**: the repository contract (`packages/persistence/test/contract/`) that both adapters already pass locally: conditions, transactions, pages, snapshots, staged plans, import and deletion.
+- **When**: first in M6, before the application is deployed on the adapter.
+- **Table**: keys, GSI and on-demand billing as in §5, with a name that cannot be confused with an application table. It holds generated test data only and is deleted after the check.
+- **Credentials**: from the default chain of the AWS SDK (for example an AWS CLI profile), never from a file in the repository.
+
+**The existing entry point cannot do this yet.** `test/integration/dynamoDbLocal.test.js` accepts only an endpoint on this computer, on purpose, and creates a table for every test. M6 therefore needs:
+1. an entry point of its own that must be started explicitly, so that `npm test` never reaches AWS;
+2. one shared table, with data that is separate or removed between tests, because the contract uses the same event ID in every test;
+3. waiting for the event list in the tests, because `GSI1` is eventually consistent.
+
+`npm run test:dynamodb-local` stays as an option for contributors who have DynamoDB Local. It is not part of the plan and has never been run.
 
 ---
 
@@ -1076,7 +1247,19 @@ Optimizer test files (M4):
 15. **ADR-015 — The explanation summary is an extra field of the optimizer's assignments** *(M4 finalization, completes `AC-14` at optimizer level)*.
     - **Decision**: each assignment of a `SUCCEEDED` result carries `explanationSummary`, one sentence made of the same clauses as its tag messages (§8.6). The domain's `SeatAssignment` and `createSeatAssignment` are unchanged.
     - **Why**: `AC-14` asks for a summary on optimizer output only. A domain field would need a default for assignments that were made by hand or stored earlier. Because tags and summary share their clauses, they cannot contradict each other, and the summary cannot claim a reason that has no tag.
-    - **Trade-off**: `createSeatAssignment` drops the field, so M5 must copy it when it stores a plan. A summary with many reasons gets long; the UI can show the tag messages as a list instead.
+    - **Trade-off**: `createSeatAssignment` drops the field, so M5 must copy it when it stores a plan. A summary with many reasons gets long; the UI can show the tag messages as a list instead. *(Superseded in part by `ADR-016`: the domain has the field since M5.)*
+16. **ADR-016 — Three additions to the domain entities** *(M5)*.
+    - **Decision**: `SeatAssignment.explanationSummary` (default `null`), `Relationship.version` and `updatedAt`, and `ImportJob.documentHash` (default `null`).
+    - **Why**: a stored plan must keep its summaries (`AC-14`), and a factory that drops them invites mistakes. Relationships can be edited, so they need the same protection against lost updates as every other record. The hash detects an import ID that is reused for another document, which would otherwise look like a successful repetition.
+    - **Trade-off**: none for existing data; all additions have defaults, and no data had been stored before.
+17. **ADR-017 — One set of repositories on a table port with two adapters** *(M5)*.
+    - **Decision**: the repositories are written once, against a small port (`get`, `query`, `count`, `write`, `transact`, `batchWrite`) that knows conditions but no DynamoDB syntax. `dynamoTable.js` translates it for the AWS SDK; `inMemoryTable.js` evaluates it in memory.
+    - **Why**: the plan was to have separate in-memory repositories for the service tests. They would have repeated every condition and transaction, and the tests would have proven nothing about the real ones. Now the tests run the code that will talk to DynamoDB, up to the last layer, and one contract and one property test compare the two adapters.
+    - **Trade-off**: the adapter must be verified against DynamoDB itself. So far it has only met test doubles written from the AWS documentation; a wrong assumption about DynamoDB could be in both. This check is done in M6 against the actual DynamoDB service, before the application relies on the adapter (§13.4).
+18. **ADR-018 — Activation never decides silently** *(M5, confirmed by the project owner on 2026-12-18)*.
+    - **Decision**: a stale plan that is still valid is activated only with `acceptStale: true`, and an archived plan only with `restoreArchived: true`. A plan with violations cannot be activated at all.
+    - **Why**: `AC-09` asks for `422` when a stale plan has become invalid, but leaves open what happens when it is still valid. Such a plan may be worse than a new one, and the planner should know. A double click or an old browser tab must not bring back an old plan.
+    - **Trade-off**: one more confirmation in the UI (M7). Jobs with `activateOnSuccess` never accept a stale plan; it stays a draft.
 
 ---
 
@@ -1088,8 +1271,8 @@ Optimizer test files (M4):
 | **M2** | Monorepo scaffolding & domain | npm workspaces, `eslint.config.js` boundaries, `vitest.config.js` projects, `packages/domain` (enums, models, IDs, `IV-*`, canonicalization, utilities, `generateSampleWedding`) + tests | **Completed** (2026-12-18) |
 | **M3** | Validator | `F1`–`F8`, `HC-01`..`HC-07` registry, `SP-01`..`SP-05` + normalization, `validatePlan`, `validateAdjustment` + unit/property tests | **Completed** (2026-12-18) |
 | **M4** | Optimizer | PRNG, state, constructive + repair, annealing (relocate/swap/family-block), seat assigner, re-optimizer, diff, explanations + determinism tests + 400-guest benchmark | **Completed** (2026-12-18; local benchmark, Lambda repeat in M6) |
-| **M5** | Persistence & backend | Repositories, batch writer, transactions, staged plans, import, services, HTTP router, Step Functions task handlers + tests | Not Started |
-| **M6** | AWS infrastructure | `template.yaml`, ASL definition, Cognito, IAM, `amplify.yml`; dev deployment; AWS integration tests | Not Started |
+| **M5** | Persistence & backend | Repositories, batch writer, transactions, staged plans, import, services, HTTP router, Step Functions task handlers, local backend, smoke test, 400-guest measurement + tests | **Completed** (2026-12-18; local only, the DynamoDB adapter is not yet verified against DynamoDB) |
+| **M6** | AWS infrastructure | Lambda entry points that connect `createApi`, `createWorkflowTasks` and `createEventCleanup` with AWS; `template.yaml`, ASL definition, Cognito, IAM, `amplify.yml`; verification of the DynamoDB adapter on a temporary development table (§13.4); dev deployment; AWS integration tests | Not Started |
 | **M7** | Frontend | Auth, events, guests/families, tables/zones, import + sample wedding, dashboard, optimize/re-optimize, batch RSVP, activation, diff summary + component tests | Not Started |
 | **M8** | Integration & submission | E2E test, P1 items as time allows, writeup (`DR-02`), demo video (`DR-03`), public repo (`DR-01`) | Not Started |
 

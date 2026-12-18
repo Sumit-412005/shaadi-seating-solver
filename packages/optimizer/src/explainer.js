@@ -31,21 +31,27 @@ function sentence(...clauses) {
  * @param {Int32Array|Array<number>} tableOf
  * @param {Int32Array} seatOf
  * @param {{ familyNameById: Map<string, string>, hasBaseline: boolean }} options
- * @returns {{ explanations: Array<Array<{ code: string, message: string }>>, summaries: Array<string> }}
- *   Both indexed by guest.
+ * @returns {{ explanations: Array<Array<{ code: string, message: string }>>, summaries: Array<string|null> }}
+ *   Both indexed by guest. A guest without a table (`tableOf[g] < 0`, never in optimizer output) gets
+ *   `[]` and `null`.
  */
 export function buildExplanations(model, tableOf, seatOf, { familyNameById, hasBaseline }) {
   const { G, T } = model;
   const famAtTable = new Int32Array(model.F * T);
   for (let g = 0; g < G; g++) {
     const f = model.family[g];
-    if (f >= 0) famAtTable[f * T + tableOf[g]] += 1;
+    if (f >= 0 && tableOf[g] >= 0) famAtTable[f * T + tableOf[g]] += 1;
   }
 
   const explanations = new Array(G);
   const summaries = new Array(G);
   for (let g = 0; g < G; g++) {
     const t = tableOf[g];
+    if (t < 0) {
+      explanations[g] = [];
+      summaries[g] = null;
+      continue;
+    }
     const table = model.tables[t];
     const guest = model.guests[g];
     const items = [];

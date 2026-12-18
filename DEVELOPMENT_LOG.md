@@ -746,3 +746,167 @@ Peak process RSS was `135.2 MiB` (M4: `131.2 MiB`).
 
 ### Next Milestone
 **M5 — Persistence & Backend**. Not started.
+
+---
+
+## 2026-12-18 — M5: Persistence & Backend (`packages/persistence`, `packages/backend`)
+
+### Summary
+Completed Milestone 5. A planner's whole workflow now runs through the HTTP API: create an event, add or import guests, tables and relationships, check the feasibility, compute, store, verify and activate a plan, change RSVPs at the last minute, re-optimize incrementally, adjust by hand, and read the history. The optimizer and the validator are used as they are.
+
+**What M5 does not prove**: nothing has run on AWS, and the DynamoDB adapter has not run against DynamoDB or DynamoDB Local. It was tested with the real AWS SDK client against test doubles. M6, M7 and the deployment were not started, no AWS resources exist, and no Git commits were created.
+
+### Implementation
+[ARCHITECTURE.md §5, §6, §10 and §11.3](./ARCHITECTURE.md#5-amazon-dynamodb-single-table-schema) hold the full design.
+- **Persistence**:
+  - Repositories for events, families, guests, relationships, tables, plans with their assignments, jobs, imports and history.
+  - They are written once on a small table port with two adapters, DynamoDB and memory (`ADR-017`). The table in memory is for tests and local development and stores nothing permanently.
+  - Transactions with guards, batch writer with retries, staged plans (`STAGING → DRAFT → ACTIVE`), conditions on `version` and `dataVersion`.
+- **Backend**:
+  - 46 routes behind one router in the format of API Gateway HTTP APIs, thin handlers, one service per area.
+  - The five workflow tasks of the future Step Functions state machine, and the cleanup of deleted events.
+  - Authorization by verified JWT claims and event ownership. Cognito itself follows in M6.
+- **Explanations** (`FR-13`): tags and summary are stored with every seat. After a manual adjustment they are rebuilt for everybody at the affected tables, with the optimizer's new `explainAssignments`. This closes the M4 limitation about outdated explanations.
+- **Local workflow**: `npm run dev:backend` runs everything in one process. A runner with the transitions of the state machine replaces Step Functions.
+
+### Decisions
+- `ADR-016`: three additions to the domain (`SeatAssignment.explanationSummary`, `Relationship.version`/`updatedAt`, `ImportJob.documentHash`).
+- `ADR-017`: one set of repositories on a table port with two adapters, instead of separate in-memory repositories.
+- `ADR-018`: a stale or archived plan is activated only with an explicit flag. `AC-09` did not say what happens to a stale plan that is still valid.
+- No requirement, hard constraint, weight, outcome or acceptance criterion was changed.
+
+### Final Phase: Reproducible IDs, Lint Boundary, Scripts
+- **Test IDs**: backend tests had random IDs, so the seating differed from run to run. `createTestBackend` now injects the production ID generator with a fixed time and a counter, one per backend. Production still uses the clock and `crypto.getRandomValues`. The property test draws the seed of its IDs from `fast-check`, so it keeps its variety. New tests show that two backends give identical data and share nothing, and that IDs stay random without the injected generator.
+- **ESLint**: deployed source folders can no longer import development packages, `test/`, `scripts/`, `fixtures/`, `src/local/` or (in the backend) the table in memory, neither with `import` nor with `import()`. The existing module boundaries are the same. A test checks what must be refused and what must stay allowed; it also compares the imports of every package with its `package.json`.
+- **Local server**: started with the documented commands, without and with sample data (results below). Found and fixed: with `PORT=0` the server printed port 0 instead of the real one.
+- **Scripts**: [dev-server.js](./packages/backend/scripts/dev-server.js), [smoke.js](./packages/backend/scripts/smoke.js), [measure-400.js](./packages/backend/scripts/measure-400.js).
+
+### Defects Found and Fixed During M5
+1. **In-memory transactions were not all-or-nothing** when an action failed although all conditions held. The results are now computed before the first one is stored.
+2. **A successful change could be reported as an error.** Found by fault injection: the RSVP batch and the plan activation read data again after their transaction. If that read failed, the client got `500` although the change was saved. Everything is now read before the write; contract and fault tests cover it.
+3. **A resumed import did not raise `dataVersion`**, so a plan computed in between could have looked fresh. Resuming is now a transaction of its own.
+4. **The router accepted empty path segments** (`/events//guests`).
+
+Tests that depended on one particular seating, or used a wrong field name, were corrected. No assertion was weakened and no test was removed or skipped.
+
+### Files Created / Modified
+- **Root**: [package.json](./package.json) (scripts, `aws-sdk-client-mock`), `package-lock.json`, [eslint.config.js](./eslint.config.js), [vitest.config.js](./vitest.config.js) (projects `persistence`, `backend`, optional `dynamodb-local`), new [.env.example](./.env.example).
+- **Domain**: [importJob.js](./packages/domain/src/models/importJob.js), [relationship.js](./packages/domain/src/models/relationship.js), [seatAssignment.js](./packages/domain/src/models/seatAssignment.js) (`ADR-016`); tests [models.test.js](./packages/domain/test/models.test.js), [explanations.property.test.js](./packages/domain/test/property/explanations.property.test.js).
+- **Optimizer**: new [explainPlan.js](./packages/optimizer/src/explainPlan.js) and [its tests](./packages/optimizer/test/unit/explainPlan.test.js); small changes in [explainer.js](./packages/optimizer/src/explainer.js), [solve.js](./packages/optimizer/src/solve.js), [index.js](./packages/optimizer/src/index.js), [explanationCoverage.test.js](./packages/optimizer/test/unit/explanationCoverage.test.js). The search was not touched.
+- **Validator**: not modified.
+- **Persistence**: [src/](./packages/persistence/src/index.js) (all files except the former placeholder `index.js` are new), `package.json`, and the whole `test/` folder.
+- **Backend**: [src/](./packages/backend/src/index.js) (the same), `scripts/`, and the whole `test/` folder.
+- **Authoritative docs**: all four.
+
+Deviation from the planned folder tree: the five workflow handlers share one file, [taskHandlers.js](./packages/backend/src/handlers/stepFunctions/taskHandlers.js), because they differ only in the task they call.
+
+### Dependencies Added
+- `@shaadi/persistence`: `@aws-sdk/client-dynamodb`, `@aws-sdk/lib-dynamodb` (`^3.1193.0`).
+- Root `devDependencies`: `aws-sdk-client-mock` (`^4.1.0`).
+- The clients for Step Functions and Lambda belong to M6 and were not installed.
+
+### Root Scripts Added
+`test:persistence`, `test:backend`, `test:dynamodb-local`, `dev:backend`, `smoke:backend`, `measure:backend`. [PROJECT_CONTEXT.md §7](./PROJECT_CONTEXT.md#7-setup-instructions-m2) explains them.
+
+### Commands Executed & Real Results
+Environment: Node `v24.16.0`, Windows 11, Intel i5-1340P. The timed commands ran one after the other with nothing else running.
+
+| Command | Exit code | Result |
+| :--- | :--- | :--- |
+| `npm test` | `0` | **63 test files, 890 tests passed**, none failed or skipped: domain 9 / 47, validator 8 / 54, optimizer 18 / 158, persistence 7 / 269, backend 21 / 362 |
+| `npm run lint` | `0` | No errors, no warnings |
+| `npm run test:persistence`, `npm run test:backend` | `0` | The same counts per package |
+| `npm run smoke:backend` | `0` | 25 of 25 steps passed |
+| The smoke test with two wrong expectations (temporary copy) | `1` | Both reported as `FAIL` |
+| `npm run measure:backend` | `0` | Results below |
+| `npm run bench:optimizer` | `0` | Results below |
+| `npm run test:dynamodb-local` without an endpoint | `1` | Intended: no such project, so it cannot pass without a test |
+| Backend tests, 10 complete runs with random IDs (before the final phase) | `0` | 325 of 325 passed every time |
+| 1 500 random request sequences (before the final phase) | `0` | Passed |
+| 928 optimizer results compared with M4 (frozen clock) | `0` | No difference |
+
+**Local server**:
+
+| | `npm run dev:backend` | `npm run dev:backend -- --sample` |
+| :--- | :--- | :--- |
+| Start | Prints address and sign-in token | Also prints the path of the sample event |
+| `GET /health` | `200 {"status":"ok"}` | `200 {"status":"ok"}` |
+| Without a token | `401 UNAUTHENTICATED` | — |
+| Data | `GET /events` is empty; creating an event works | 440 guests (400 confirmed), 48 tables, active plan with 400 seats, feasibility `FEASIBLE` |
+
+With `NODE_ENV=production` it refuses to start. If the port is taken, it ends with `EADDRINUSE`. The second server ran on port 3002 (`PORT=3002`). No database was used, so no existing data could be affected.
+
+**Backend, 400-guest sample wedding** (`npm run measure:backend`, 20 rounds after 3 warm-up rounds, **table in memory, one process: no network, DynamoDB, Lambda or Step Functions**). The complete table is in [ARCHITECTURE.md §10.4](./ARCHITECTURE.md#104-backend-performance-with-400-guests-measured-in-m5-local).
+
+| Operation | Median | p95 |
+| :--- | ---: | ---: |
+| Create an event | `0.26 ms` | `0.38 ms` |
+| Import the sample wedding | `19.78 ms` | `35.83 ms` |
+| Load the snapshot | `3.03 ms` | `7.08 ms` |
+| Create a guest / a table | `0.45` / `0.17 ms` | `0.72` / `0.33 ms` |
+| `FULL` job (solver alone) | `409.01 ms` (`387.28`) | `502.16 ms` (`475.63`) |
+| Store a plan with its seats | `2.84 ms` | `6.17 ms` |
+| Read a plan with 400 seats | `3.98 ms` | `6.04 ms` |
+| RSVP batch, 9 guests | `2.52 ms` | `4.09 ms` |
+| `INCREMENTAL` job (solver alone) | `60.54 ms` (`31.60`) | `81.26 ms` (`48.96`) |
+| Swap two guests / lock a seat | `16.07` / `16.56 ms` | `25.04` / `25.99 ms` |
+| Validate / activate a plan | `7.06` / `8.24 ms` | `11.36` / `15.91 ms` |
+
+Every plan was complete and valid. `FULL` score: median `73.54` (`73.11`–`74.67`). At least `98.99%` of the unaffected guests kept their table in every round (`AC-06` asks for 90%).
+
+**Optimizer benchmark**: scores, iterations and kept guests are identical to M4 for every seed, with zero violations. `FULL` median `382.1 ms` / p95 `404.6 ms`; `INCREMENTAL` median `32.7 ms` / p95 `73.0 ms`. These are slower than in M4 (`276.2` / `28.8 ms` medians in its last run). To find out why, the committed M4 code and the current code ran in turn, three times each: `FULL` medians `371.5`, `392.9`, `349.7 ms` for M4 and `429.5`, `392.3`, `393.4 ms` for M5. So the M4 code was also much slower than in its own run, and the search code is unchanged. A small additional slowdown cannot be ruled out from three pairs with this much variation.
+
+### Documentation Consistency Check
+- `PROJECT_CONTEXT.md`: status, dependencies, test counts, performance, commands, and new sections on the local backend, its settings and API testing.
+- `PROJECT_REQUIREMENTS.md`: statuses of the functional requirements; measurements and status notes for `NFR-01`, `NFR-02`, `NFR-04`, `NFR-05`, `NFR-06`, `NFR-09`, `NFR-10`; new §7.4 with the `AC` results at backend level; three clarified edge cases in §8.
+- `ARCHITECTURE.md`: §2.1, new §2.2, §3, §4.3, §5, §6 (contracts, error codes, new §6.3), §7.3, §8.6, §8.8, §8.9, §9, §10 (new §10.4), §11.3, §11.4, §12, §13 (new §13.2 and §13.3), `ADR-016`..`ADR-018`, §15.
+- IDs, routes, error codes, limits, counts and measurements were compared with the source code and the command output, and relative links were verified. The earlier log entries were not changed.
+
+### Known Issues & Limitations
+- **DynamoDB is not verified.** The fake endpoint was written from the documentation, like the adapter, so both could share a wrong assumption. Running `npm run test:dynamodb-local` before the M6 deployment is the most important open check. It was not possible in this session because DynamoDB Local was not available.
+- **Local times only**: they contain no service latency. Imports and staged plans write their batches one after the other (29 and 16 requests), which will take longer on DynamoDB.
+- **Not atomic by design**: imports and the staging of a plan. Both are repeatable, and unfinished plans are never visible. Two identical import requests at the same moment can give one of them a `409`.
+- **Lost answers**: if DynamoDB carries out a single conditional write but its answer gets lost, the SDK repeats it, and the client can get `409` although the change was saved. Reloading shows the saved state.
+- **Limits of records per event** are checked before the write, not inside the transaction. Simultaneous requests can exceed them slightly.
+- **Explanations of older plans**: they describe the data from which the plan was computed. "Kept at the same table as the previous plan" refers to the previous plan as it was then, also if that plan is adjusted later.
+- **Status filter of the plan list** works within a page, so a page can have fewer plans than `limit`.
+- **Local server**: it does not answer other requests while the optimizer computes (about 0.4 s). After guests of the sample wedding were deleted, loading the sample again returns the earlier result, unless another `importId` is given.
+- **`FR-01`..`FR-16` have no UI yet**, and no requirement is complete from the planner's point of view before M7.
+
+### Deferred
+- **M6**: Lambda entry points, SAM template, state machine definition (with `PartialWriteError` in its retry list), Cognito, IAM, CloudWatch, Amplify, deployment, DynamoDB verification, timings on Lambda.
+- **M7**: the React application, with the confirmation for stale plans (`ADR-018`), explanations and history views, CSV import and export.
+- **P2**: deleting abandoned plans automatically.
+
+### Next Milestone
+**M6 — AWS infrastructure**. Not started. The submission closes at midnight IST on 20 Dec 2026, so M6 and M7 should start at once; the cut order is in [ARCHITECTURE.md §15.1](./ARCHITECTURE.md#151-hackathon-delivery-plan).
+
+---
+
+## 2026-12-18 — M5 Final Checkpoint Before M6
+
+### Summary
+Audited the repository and the four documents before M5 is committed. The M5 implementation matches its documentation. No source code, test or script was changed. M6 and M7 were not started, no AWS resources exist, and nothing was committed or pushed.
+
+### Decisions (project owner)
+- **`ADR-018` is confirmed**: a stale plan that is still valid is activated only with `acceptStale: true`.
+- **The DynamoDB adapter is verified in M6**, against the actual DynamoDB service on a temporary development table. Docker, Java and DynamoDB Local are not installed. This replaces the recommendation in the M5 entry above to run `npm run test:dynamodb-local` first. Details, including what the test entry point still needs, are in [ARCHITECTURE.md §13.4](./ARCHITECTURE.md#134-dynamodb-verification-in-m6).
+
+### Checked in the Source
+- The 46 routes in `packages/backend/src/handlers/http/routes/` are the 46 routes of ARCHITECTURE §6.2.
+- The workflow tasks call the optimizer, stage, verify and finalize; tags and summaries are stored with the seats and rebuilt after adjustments; the activation checks run in the order of ARCHITECTURE §5.5.
+- No credentials were found in tracked or new files; the matches of the search are dummy values in tests. [.env.example](./.env.example) has example values only. Nothing is staged.
+- `infra/` has only its placeholder, so there is no deployment configuration to check yet.
+
+### Corrections
+- [.gitignore](./.gitignore): only `.env` and `.env.local` were ignored. Files such as `.env.production` could have been committed. Now every `.env.*` except `.env.example` is ignored.
+- `ARCHITECTURE.md` §11.2 gave at most 52 actions per transaction. It is 99 since M5 (deleting a guest or a family, §5.4).
+- `PROJECT_CONTEXT.md`, `PROJECT_REQUIREMENTS.md` and `ARCHITECTURE.md`: DynamoDB Local is no longer part of the plan. No requirement was changed.
+
+### Commands Executed & Real Results
+- `npm run smoke:backend` → exit code `0`, 25 of 25 steps passed. It starts the local server without and with sample data.
+- `git diff --check` → exit code `0`.
+- `npm test` and `npm run lint` were not repeated, because no code changed since the results in the M5 entry (890 tests passed, lint clean).
+
+### Next Milestone
+**M6 — AWS infrastructure**, starting with the DynamoDB verification. Not started.

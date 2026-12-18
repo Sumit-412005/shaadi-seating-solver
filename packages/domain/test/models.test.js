@@ -106,6 +106,14 @@ describe('domain model factories and errors', () => {
     expect(friend.priority).toBe(FRIEND_PRIORITY.NORMAL);
   });
 
+  it('gives a Relationship the version and timestamps of an editable entity (ADR-016)', () => {
+    const pair = { eventId: generateId(ID_PREFIX.EVENT), guestIdA: generateId(ID_PREFIX.GUEST), guestIdB: generateId(ID_PREFIX.GUEST), type: RELATION_TYPE.FRIEND };
+    const created = createRelationship({ ...pair, createdAt: '2026-12-18T00:00:00.000Z' });
+    expect(created).toMatchObject({ version: 1, createdAt: '2026-12-18T00:00:00.000Z', updatedAt: '2026-12-18T00:00:00.000Z' });
+    const edited = createRelationship({ ...created, version: 4, updatedAt: '2026-12-19T00:00:00.000Z' });
+    expect(edited).toEqual({ ...created, version: 4, updatedAt: '2026-12-19T00:00:00.000Z' });
+  });
+
   it('creates SeatingPlan, SeatAssignment, OptimizationJob, ImportJob, and HistoryEntry', () => {
     const eventId = generateId(ID_PREFIX.EVENT);
     const job = createOptimizationJob({ eventId, ownerId: 'sub_123', mode: OPTIMIZATION_MODE.INCREMENTAL });
@@ -159,6 +167,20 @@ describe('domain model factories and errors', () => {
     expect(assignment.explanations).toEqual([{ code: 'GENERAL_PLACEMENT', message: 'Any message.' }]);
     given.push({ code: EXPLANATION_TAG.FRIEND_GROUP, message: 'Added later.' });
     expect(assignment.explanations).toHaveLength(1);
+  });
+
+  it('copies the explanation summary, and uses null when there is none', () => {
+    const base = { planId: 'p', eventId: 'e', guestId: 'g', tableId: 't', seatNumber: 1 };
+    expect(createSeatAssignment({ ...base, explanationSummary: 'Seated with 1 friend at this table.' }).explanationSummary).toBe('Seated with 1 friend at this table.');
+    expect(createSeatAssignment(base).explanationSummary).toBeNull();
+    // Rebuilding a stored assignment loses nothing.
+    const stored = createSeatAssignment({ ...base, explanations: [{ code: EXPLANATION_TAG.FRIEND_GROUP, message: 'M.' }], explanationSummary: 'M.', updatedAt: 'T' });
+    expect(createSeatAssignment(stored)).toStrictEqual(stored);
+  });
+
+  it('keeps the document hash of an ImportJob', () => {
+    expect(createImportJob({ eventId: 'e' }).documentHash).toBeNull();
+    expect(createImportJob({ eventId: 'e', documentHash: 'abc' }).documentHash).toBe('abc');
   });
 
   it('sets HTTP status codes and codes on domain error classes', () => {

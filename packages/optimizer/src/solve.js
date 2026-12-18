@@ -62,9 +62,9 @@ function materializeAssignments(model, tableOf, seatOf, { planId, eventId, times
       slotType: deriveSlotType(seatOf[g], table.wheelchairSlots),
       isLocked: model.locked[g] === 1,
       explanations: explained ? explained.explanations[g] : [],
+      explanationSummary: explained ? explained.summaries[g] : null,
       updatedAt: timestamp,
     });
-    if (explained) assignment.explanationSummary = explained.summaries[g];
     assignments.push(assignment);
   }
   return assignments;

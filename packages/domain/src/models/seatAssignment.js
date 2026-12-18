@@ -17,6 +17,8 @@ import { SLOT_TYPE } from '../enums.js';
  * @property {boolean} isLocked
  * @property {Array<AssignmentExplanation>} explanations  The optimizer always sets at least one
  *   (`AC-14`); `[]` stays valid for assignments created by hand or stored earlier.
+ * @property {string|null} explanationSummary  The same reasons as one sentence (`AC-14`, `ADR-016`).
+ *   Never empty on optimizer output; `null` for assignments that have no explanation.
  * @property {string} updatedAt
  */
 
@@ -35,6 +37,7 @@ export function createSeatAssignment(input) {
     slotType: input.slotType ?? SLOT_TYPE.STANDARD,
     isLocked: Boolean(input.isLocked),
     explanations: Array.isArray(input.explanations) ? [...input.explanations] : [],
+    explanationSummary: input.explanationSummary ?? null,
     updatedAt: input.updatedAt ?? new Date().toISOString(),
   };
 }

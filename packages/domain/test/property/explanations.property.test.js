@@ -1,8 +1,8 @@
 /**
  * Explanations are plain data to the domain (`FR-13`): whatever an assignment carries — specific
  * tags, the generic fallback, or the empty list of a plan stored before the fallback existed —
- * factories and canonicalization keep it unchanged and never share it with the input. Canonicalization
- * also keeps fields that the domain does not define, such as the optimizer's `explanationSummary`.
+ * factories and canonicalization keep it unchanged and never share it with the input. The same holds for
+ * the one-sentence `explanationSummary` (`AC-14`).
  */
 import { describe, expect, it } from 'vitest';
 import * as fc from 'fast-check';
@@ -26,22 +26,24 @@ const explanationsArb = fc.array(
   { maxLength: 4 },
 );
 
+const summaryArb = fc.option(fc.string({ maxLength: 60 }), { nil: null });
+
 /** A plan (one assignment per guest) in arbitrary order. */
 const planArb = fc.uniqueArray(fc.nat(500), { minLength: 1, maxLength: 12 }).chain((guestNumbers) =>
   fc.tuple(
     ...guestNumbers.map((g) =>
-      fc.record({ explanations: explanationsArb, summary: fc.string({ maxLength: 60 }), table: fc.nat(3), seatNumber: fc.integer({ min: 1, max: 10 }) }).map(({ explanations, summary, table, seatNumber }) => ({
-        ...createSeatAssignment({
+      fc.record({ explanations: explanationsArb, summary: summaryArb, table: fc.nat(3), seatNumber: fc.integer({ min: 1, max: 10 }) }).map(({ explanations, summary, table, seatNumber }) =>
+        createSeatAssignment({
           planId: id(ID_PREFIX.PLAN, 0),
           eventId: event.id,
           guestId: id(ID_PREFIX.GUEST, g),
           tableId: id(ID_PREFIX.TABLE, table),
           seatNumber,
           explanations,
+          explanationSummary: summary,
           updatedAt: TIME,
         }),
-        explanationSummary: summary,
-      })),
+      ),
     ),
   ),
 );
@@ -49,10 +51,11 @@ const planArb = fc.uniqueArray(fc.nat(500), { minLength: 1, maxLength: 12 }).cha
 const byGuest = (assignments) => Object.fromEntries(assignments.map((a) => [a.guestId, [a.explanations, a.explanationSummary]]));
 
 describe('explanations through the domain (property-based)', () => {
-  it('the factory keeps any list of valid tags, in order', async () => {
+  it('the factory keeps any list of valid tags, in order, and any summary', async () => {
     await fc.assert(
-      fc.property(explanationsArb, (explanations) => {
-        const assignment = createSeatAssignment({ planId: 'p', eventId: 'e', guestId: 'g', tableId: 't', seatNumber: 1, explanations });
+      fc.property(explanationsArb, summaryArb, (explanations, explanationSummary) => {
+        const assignment = createSeatAssignment({ planId: 'p', eventId: 'e', guestId: 'g', tableId: 't', seatNumber: 1, explanations, explanationSummary });
+        expect(assignment.explanationSummary).toBe(explanationSummary);
         expect(assignment.explanations).toEqual(explanations);
         expect(assignment.explanations).not.toBe(explanations);
       }),
