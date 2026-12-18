@@ -2,7 +2,7 @@ import { SLOT_TYPE } from '../enums.js';
 
 /**
  * @typedef {Object} AssignmentExplanation
- * @property {string} code
+ * @property {string} code      An `EXPLANATION_TAG` value.
  * @property {string} message
  */
 
@@ -15,7 +15,8 @@ import { SLOT_TYPE } from '../enums.js';
  * @property {number} seatNumber
  * @property {'WHEELCHAIR'|'STANDARD'} slotType
  * @property {boolean} isLocked
- * @property {Array<AssignmentExplanation>} explanations
+ * @property {Array<AssignmentExplanation>} explanations  The optimizer always sets at least one
+ *   (`AC-14`); `[]` stays valid for assignments created by hand or stored earlier.
  * @property {string} updatedAt
  */
 

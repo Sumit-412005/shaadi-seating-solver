@@ -228,4 +228,23 @@ describe('hard constraint registry (HC-01..HC-07)', () => {
     });
     expect(violations.map((v) => v.constraintId)).toEqual(['HC-01', 'HC-02', 'HC-03', 'HC-04']);
   });
+
+  it('checkMoveAll respects wheelchair seats taken by locks and accepts only WARM tables for warm guests', () => {
+    const e = makeTestEvent(7);
+    const neutral = makeTestTable(e.id, 1, { capacity: 4, wheelchairSlots: 2, zone: TABLE_ZONE.NEUTRAL });
+    const warm = makeTestTable(e.id, 2, { capacity: 4, zone: TABLE_ZONE.WARM });
+    const wheelchairGuest = makeTestGuest(e.id, 1, { requiresWheelchair: true });
+    const warmGuest = makeTestGuest(e.id, 2, { requiresWarmSeating: true });
+    const ctx = buildValidationContext({
+      snapshot: { event: e, families: [], tables: [neutral, warm], guests: [wheelchairGuest, warmGuest], relationships: [] },
+      assignments: [],
+    });
+    const brokenBy = (guest, table, move = {}) =>
+      checkMoveAll(ctx, { guestId: guest.id, toTableId: table.id, tableGuestIds: [], ...move }).map((v) => v.constraintId);
+
+    expect(brokenBy(wheelchairGuest, neutral)).toEqual([]);
+    expect(brokenBy(wheelchairGuest, neutral, { availableWheelchairSeats: 0 })).toEqual(['HC-03']);
+    expect(brokenBy(warmGuest, warm)).toEqual([]);
+    expect(brokenBy(warmGuest, neutral)).toEqual(['HC-04']);
+  });
 });

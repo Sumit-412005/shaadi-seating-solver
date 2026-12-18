@@ -2,7 +2,7 @@
 
 > **Related Documents**: [PROJECT_CONTEXT.md](./PROJECT_CONTEXT.md) | [PROJECT_REQUIREMENTS.md](./PROJECT_REQUIREMENTS.md) | [DEVELOPMENT_LOG.md](./DEVELOPMENT_LOG.md)
 >
-> **Last reviewed**: 2026-12-18 (M3 — Constraint Validator). Requirement IDs (`FR-*`, `HC-*`, `IV-*`, `SP-*`, `NFR-*`, `AC-*`, `DR-*`, `OD-*`) are defined in [PROJECT_REQUIREMENTS.md](./PROJECT_REQUIREMENTS.md).
+> **Last reviewed**: 2026-12-18 (M4 finalization — `ADR-015`, validator audit). Requirement IDs (`FR-*`, `HC-*`, `IV-*`, `SP-*`, `NFR-*`, `AC-*`, `DR-*`, `OD-*`) are defined in [PROJECT_REQUIREMENTS.md](./PROJECT_REQUIREMENTS.md).
 
 ---
 
@@ -68,7 +68,7 @@ Boundaries are enforced with ESLint **flat config** (`eslint.config.js`) using p
 ### 2.1 Extension Points (avoiding rewrites)
 
 - **Hard constraints** are registered in `validator/src/constraints/index.js` as objects `{ id, codes, description, checkPlan(ctx) → Violation[], checkMove(ctx, move) → Violation|null }`, where `move` is `{ guestId, toTableId, tableGuestIds, availableWheelchairSeats? }`. Adding a constraint means adding one module plus tests; the optimizer calls the registry, never constraint-specific code, for move legality.
-- **Soft preferences** are registered in `validator/src/preferences/index.js` as `{ id, defaultWeights, isApplicable(ctx), score(ctx) → [0,1] }`. Incremental `delta(state, move)` methods depend on the optimizer's `state.js` and are deferred to M4. Normalization (requirements §3.1) needs no change when a preference is added.
+- **Soft preferences** are registered in `validator/src/preferences/index.js` as `{ id, defaultWeights, isApplicable(ctx), score(ctx) → [0,1] }`. Normalization (requirements §3.1) needs no change when a preference is added. *(M4 decision)* Incremental deltas are **not** registry `delta(state, move)` methods. They live in the optimizer's `state.js` as per-component accumulators that use the validator's arithmetic. The validator may not depend on optimizer state (§2), so this keeps the dependency direction intact and leaves `score(ctx)` as the single reference. Adding a preference therefore also needs one accumulator term in `optimizer/src/state.js`. The tests compare accumulated deltas against `scorePlan` (§8.7).
 - **Persistence is replaceable**: backend services depend on repository interfaces (JSDoc `@typedef` ports: `EventRepository`, `GuestRepository`, `PlanRepository`, …) injected at handler construction. An in-memory implementation backs service tests; DynamoDB is one adapter.
 - **Physical seats**: seats are currently numbered `1..capacity` around a ring (adjacency = `seat ± 1 mod capacity`). A future `Table.seats[]` with coordinates can replace the ring adjacency function without changing assignments (`tableId`, `seatNumber`).
 
@@ -76,7 +76,13 @@ Boundaries are enforced with ESLint **flat config** (`eslint.config.js`) using p
 
 ## 3. Monorepo & Planned Folder Structure
 
-As of M3, root configuration, all workspace package manifests (`@shaadi/domain`, `@shaadi/validator`, `@shaadi/optimizer`, `@shaadi/persistence`, `@shaadi/backend`, `@shaadi/web`), `infra/` and `e2e/` placeholders, and the complete `packages/domain` and `packages/validator` implementations and test suites exist. Downstream packages (`optimizer`, `persistence`, `backend`, `apps/web`) contain placeholder `src/index.js` entrypoints to be filled in M4–M8.
+As of M4, the repository contains:
+- root configuration;
+- all workspace package manifests (`@shaadi/domain`, `@shaadi/validator`, `@shaadi/optimizer`, `@shaadi/persistence`, `@shaadi/backend`, `@shaadi/web`);
+- `infra/` and `e2e/` placeholders;
+- the complete `packages/domain`, `packages/validator` and `packages/optimizer` implementations and test suites.
+
+The remaining packages (`persistence`, `backend`, `apps/web`) contain placeholder `src/index.js` entrypoints, to be filled in M5–M8.
 
 ```text
 shaadi-seating-solver/
@@ -86,8 +92,8 @@ shaadi-seating-solver/
 ├── ARCHITECTURE.md
 ├── DEVELOPMENT_LOG.md
 ├── package.json                    # npm workspaces root + shared scripts
-├── eslint.config.js                # ESLint flat config incl. module-boundary rules
-├── vitest.config.js                # Vitest projects config (domain + validator active in M3)
+├── eslint.config.js                # ESLint flat config: module boundaries, awaited fast-check assertions
+├── vitest.config.js                # Vitest projects config (domain, validator, optimizer active in M4)
 ├── packages/
 │   ├── domain/
 │   │   ├── package.json
@@ -105,7 +111,8 @@ shaadi-seating-solver/
 │   │   │   │   └── wedding400.js   # generateSampleWedding({ seed }) — demo + benchmark fixture
 │   │   │   └── errors.js
 │   │   └── test/                   # enums, ids, models, inputValidity, canonicalize, utils,
-│   │                               # wedding400 + fixtures/invalidAndInfeasible.js
+│   │                               # wedding400, property/explanations
+│   │                               # + fixtures/invalidAndInfeasible.js
 │   ├── validator/                  # M3 complete
 │   │   ├── package.json
 │   │   ├── scripts/
@@ -122,28 +129,35 @@ shaadi-seating-solver/
 │   │   │   ├── validatePlan.js
 │   │   │   └── validateAdjustment.js
 │   │   └── test/
-│   │       ├── helpers/builders.js
+│   │       ├── helpers/            # builders; oracles (brute-force feasibility, HC-01..HC-07)
 │   │       ├── unit/               # feasibility, constraints, preferences, validatePlan, validateAdjustment, performance
-│   │       └── property/           # fast-check property + brute-force oracle tests
-│   ├── optimizer/
+│   │       └── property/           # validator (valid plans, injected violations, scores, F1–F8),
+│   │                               # arbitraryPlans (any plan, any locks)
+│   ├── optimizer/                  # M4 complete
 │   │   ├── package.json
 │   │   ├── src/
-│   │   │   ├── index.js            # optimizeSeating(), reoptimizeSeating()
-│   │   │   ├── prng.js             # Mulberry32
-│   │   │   ├── state.js            # incremental solver state
-│   │   │   ├── constructive.js     # Phase 1
-│   │   │   ├── annealing.js        # Phase 2
-│   │   │   ├── moves.js            # relocate, swap, family-block (P0); rotation (P2)
+│   │   │   ├── index.js            # optimizeSeating(), reoptimizeSeating() + public exports
+│   │   │   ├── solve.js            # pipeline: feasibility → model → Phases 1–4 → postcondition
+│   │   │   ├── options.js          # option resolution/validation, annealing defaults
+│   │   │   ├── prng.js             # Mulberry32 + restart seed derivation
+│   │   │   ├── model.js            # immutable index-based solver model (canonical input)
+│   │   │   ├── state.js            # mutable solver state + incremental SP-01..SP-05 scoring
+│   │   │   ├── legality.js         # fast pre-screen + constraint-registry confirmation
+│   │   │   ├── constructive.js     # Phase 1: MRV greedy, repair, backtracking
+│   │   │   ├── moves.js            # relocate, swap, family-block (P0); rotation (P2, not built)
+│   │   │   ├── annealing.js        # Phase 2: calibration, acceptance, cooling
 │   │   │   ├── seatAssigner.js     # Phase 3
-│   │   │   ├── explainer.js        # Phase 4 explanations
+│   │   │   ├── explainer.js        # Phase 4 explanations: tags + summary sentence
 │   │   │   ├── planDiff.js
-│   │   │   └── reoptimizer.js
+│   │   │   └── reoptimizer.js      # INCREMENTAL baseline prune/audit/retain
 │   │   └── test/
-│   │       ├── unit/
-│   │       ├── property/
+│   │       ├── helpers/            # builders, solver harness, explanation oracle, scenarios
+│   │       ├── unit/               # one file per module + end-to-end: optimizeSeating,
+│   │       │                       # reoptimizeSeating, explanationCoverage
+│   │       ├── property/           # fast-check properties + brute-force oracle
 │   │       ├── determinism.test.js
 │   │       └── benchmark/
-│   │           └── wedding400.bench.js
+│   │           └── wedding400.bench.js   # plain Node script (npm run bench:optimizer)
 │   ├── persistence/
 │   │   ├── package.json
 │   │   ├── src/
@@ -240,6 +254,7 @@ Tailwind is configured through the Vite plugin/CSS entry of the Tailwind version
 - `EVENT_STATUS`: `ACTIVE | DELETING`
 - `IMPORT_STATUS`: `IN_PROGRESS | COMPLETED | PARTIAL_FAILURE`
 - `HISTORY_ACTION`: `PLAN_GENERATED | PLAN_REOPTIMIZED | PLAN_ACTIVATED | MANUAL_MOVE | MANUAL_SWAP | SEAT_LOCK_TOGGLED | RSVP_UPDATED | DATA_IMPORTED`
+- `EXPLANATION_TAG`: `LOCKED_BY_PLANNER | WARM_ZONE_REQUIRED | WHEELCHAIR_SEAT_ASSIGNED | FAMILY_COHESION | FRIEND_GROUP | PREFERRED_ZONE_MATCH | PRESERVED_FROM_PREVIOUS_PLAN | GENERAL_PLACEMENT`. The last one is the generic fallback (§8.6, `ADR-014`).
 
 ### 4.2 Identifiers
 - Format `<prefix>_<ULID>` (`evt_`, `fam_`, `gst_`, `rel_`, `tbl_`, `pln_`, `job_`, `imp_`, `his_`). ULIDs sort chronologically.
@@ -353,8 +368,14 @@ Tailwind is configured through the Vite plugin/CSS entry of the Tailwind version
  * @property {number} seatNumber         // 1..table.capacity
  * @property {'WHEELCHAIR'|'STANDARD'} slotType  // must match seatNumber (HC-07)
  * @property {boolean} isLocked          // only set via FR-11 (P1); default false
- * @property {Array<{code: string, message: string}>} explanations  // FR-13 (P1); [] allowed in MVP
+ * @property {Array<{code: string, message: string}>} explanations  // FR-13 (P1); code = EXPLANATION_TAG
+ *   // optimizer output always has >= 1 entry (AC-14); [] stays valid for other or older data
  * @property {string} updatedAt
+ */
+
+/** @typedef {SeatAssignment & { explanationSummary: string }} ExplainedSeatAssignment
+ *   // defined in @shaadi/optimizer: the assignments of a SUCCEEDED result (§8.6, ADR-015).
+ *   // createSeatAssignment drops explanationSummary, so M5 must copy it when it stores a plan
  */
 
 /** @typedef {Object} OptimizationJob
@@ -464,7 +485,7 @@ Verified limits: `TransactWriteItems` ≤ **100 actions**, ≤ **4 MB** aggregat
 A plan has ~400 assignment items, which cannot be written in one transaction. Plans are therefore written in stages, and only a verified, complete plan can be activated:
 
 1. **Stage header** (`OptimizeAndStagePlan`): `PutItem` plan `status = STAGING`, `expectedAssignmentCount = N`, `inputDataVersion`, `jobId`. Condition: `attribute_not_exists(PK) OR status = STAGING` (idempotent on retry).
-2. **Write assignments**: `BatchWriteItem` into `PK = PLAN#planId` in chunks of 25 with the batch-writer retry policy (§5.6). Items are deterministic (`ASSIGN#guestId`), so retries overwrite rather than duplicate.
+2. **Write assignments**: `BatchWriteItem` into `PK = PLAN#planId` in chunks of 25 with the batch-writer retry policy (§5.6). Items are deterministic (`ASSIGN#guestId`), so retries overwrite rather than duplicate. Each item also stores the optimizer's `explanationSummary` (§8.6).
 3. **Verify** (`VerifyStagedPlan`): strongly consistent `Query PLAN#planId`; require exactly `N` items; reload the current snapshot; run `validatePlan`. On success: `UpdateItem status STAGING → DRAFT` (condition `status = STAGING`), set `validationSummary.validatedAtDataVersion`. On failure: `status → ABANDONED`.
 4. **Activate** (job finalization with `activateOnSuccess`, or `POST /plans/{planId}/activate`): allowed only from `DRAFT` or `ARCHIVED`. The service reloads the current snapshot and plan, runs `validatePlan`, then executes the 4-action activation transaction (§5.4), conditioned on the `dataVersion` it validated against and on the expected previous `activePlanId`.
 
@@ -572,7 +593,7 @@ Runs on the canonical snapshot after `IV-*` validation. Locked assignments (re-o
 | `F7` Warm conflict clique | A clique within `H` has size `> |Warm tables|`. |
 | `F8` Wheelchair conflict clique | A clique within `W` has size `> number of tables with wc ≥ 1`. |
 
-`F1`–`F5` are intended to be **exact** for the capacity/zone/wheelchair counting sub-problem when there are no conflicts or locks (within a zone class, any count-feasible distribution can be realised table by table). This claim must be confirmed by property tests against a brute-force solver on small instances (§13) before being relied on in documentation for users. `F6`–`F8` are sound (a found clique is a real proof) but incomplete (not finding one proves nothing).
+`F1`–`F5` are **exact** for the capacity/zone/wheelchair counting sub-problem when there are no conflicts (within a zone class, any count-feasible distribution can be realised table by table). They stay exact around valid locks, because only the free seats count. Tests confirm this against a brute-force solver (§13): on all 23 940 conflict-free instances with at most 2 tables of up to 3 seats and at most 5 guests, and on random instances with up to 3 tables and 7 guests, with and without locks. Whenever `F3` fails, `F5` fails too; `F3` is kept because it names the simpler cause. `F6`–`F8` are sound (a found clique is a real proof) but incomplete (not finding one proves nothing).
 
 **Warnings** (non-blocking): `PENDING_DEMAND_EXCEEDS_SPARE` (emitted per category `SEATS`, `WARM_SEATS`, `WHEELCHAIR_SEATS` when spare ≥ 0 and pending demand exceeds spare), `HIGH_CONFLICT_DEGREE` (confirmed guests with confirmed-conflict degree ≥ `tables.length`), `WARM_PREFERENCE_DEMAND_EXCEEDS_SUPPLY`, `NO_CONFIRMED_GUESTS`.
 
@@ -582,73 +603,255 @@ If `IV-*` validation fails, returns `{ outcome: 'INVALID_INPUT', feasible: false
 
 Builds a canonical `ValidationContext` (callers pass an IV-valid snapshot) and runs every registered hard constraint (`HC-01`..`HC-07`) in `O(G + T + C + A)` with hash maps, returning `{ isValid, violations[], violationCounts, scoreBreakdown }`. Each violation is `{ constraintId, code, message, guestIds[], tableId, seatNumber }` sorted deterministically. It is the single source of truth used by the optimizer postcondition, `VerifyStagedPlan`, plan activation, `/validate` and manual adjustments.
 
+**Malformed entries**: a `null` entry, or one without a guest or table ID, is reported as `UNKNOWN_REFERENCE` (`HC-07`) in the plan and ignored in the baseline. Input order never shows in the result (`NFR-03`), not even when a malformed plan contains a guest twice at the same table and seat.
+
 ### 7.3 `validateAdjustment({ snapshot, assignments, adjustment, mode?, weights?, baselineAssignments? })` (`P1`)
 
 Accepts `MOVE` (`{ type: 'MOVE', guestId, toTableId, toSeatNumber }`), `SWAP` (`{ type: 'SWAP', guestIdA, guestIdB }`), or `TOGGLE_LOCK` (`{ type: 'TOGGLE_LOCK', guestId, isLocked? }`). Checks lock and input errors (`UNKNOWN_ADJUSTMENT_TYPE`, `MISSING_FIELD`, `GUEST_NOT_ASSIGNED`, `GUEST_ASSIGNMENT_AMBIGUOUS`, `GUEST_LOCKED`, `SEAT_LOCKED`, `SAME_GUEST`), applies the change to a canonical copy, and runs full `validatePlan` before/after (measured at `1.699 ms` median on 400 guests, making table-local incremental validation unnecessary). Returns `{ isValid, errors, violations, introducedViolations, assignments, affectedTableIds, scoreBreakdown }`.
+
+**Explanations are not updated**: the returned `assignments` still carry the `explanations` and the `explanationSummary` from before the adjustment. These can now be wrong for the guests who moved, and for their family and friends at the tables involved. The service that stores an adjustment (`FR-11`, §10.3) must clear or rebuild them first.
 
 ---
 
 ## 8. Seating Optimization (`packages/optimizer`)
 
+Implemented in M4. `solve.js` runs the pipeline: feasibility pre-check → canonical solver model → Phase 1 → Phase 2 → Phase 3 → Phase 4 → `validatePlan` postcondition.
+
 ### 8.1 Guarantees and Non-Guarantees
-- **Valid output**: any plan returned has passed `validatePlan` (all `HC-01`..`HC-07`) as a postcondition; otherwise the optimizer throws `InternalInvariantError` and nothing is persisted.
-- **No optimality claim**: results are heuristic — valid and potentially suboptimal.
-- **Outcome classification**: `INVALID_INPUT`, `INFEASIBLE` (proven), `NO_SOLUTION_FOUND` (budget exhausted without proof), `SUCCEEDED` (valid, heuristic) — see requirements §4.
-- **Pure**: no I/O, no `Date.now()`/`Math.random()` in decision logic; only the safety timeout reads a clock (injected `now()` function).
+- **Valid output**: every `SUCCEEDED` result has passed `validatePlan` (all `HC-01`..`HC-07`) as a postcondition. If it fails, the optimizer throws `InternalInvariantError` and returns nothing.
+- **No silent drops**: a `SUCCEEDED` plan seats every confirmed guest exactly once. If construction cannot seat everyone, the outcome is `NO_SOLUTION_FOUND` and no partial plan is returned.
+- **No optimality claim**: results are heuristic: valid, but possibly suboptimal.
+- **Outcome classification** (`OPTIMIZER_OUTCOME`):
+
+  | Outcome | When | Evidence in the result |
+  | :--- | :--- | :--- |
+  | `INVALID_INPUT` | Stored data fails `IV-*`. | `inputErrors` |
+  | `INFEASIBLE` | Proven by `F1`–`F8`, before any search. | `blockers` |
+  | `NO_SOLUTION_FOUND` | Construction, repair and bounded backtracking failed, whether or not the search was exhaustive. Never reported as `INFEASIBLE` (`ADR-013`). | `diagnostics`, including `searchCompleted` |
+  | `SUCCEEDED` | A valid plan was found. | `assignments`, scores |
+
+  `FAILED` is a job-level status that the backend owns (M5). Invalid *caller options* (seed, budget, annealing parameters, …) are programming errors, not `INVALID_INPUT`: they throw `InputValidationError` with `{ code: 'INVALID_OPTIMIZER_OPTION', field, message }` details.
+- **Pure**: no I/O and no `Date.now()`/`Math.random()`. The only clock is the injected `options.now()` (default `performance.now`), and it is used only for timings and the safety timeout. A source-hygiene test enforces this.
 
 ### 8.2 Determinism and Budgets (`ADR-009`)
-- **Canonicalization**: input entities are sorted by ID before solving, so input order cannot affect results. Iteration over guests/tables uses these sorted arrays (never object-key or hash-iteration order that depends on insertion).
-- **PRNG**: Mulberry32 seeded from `seed`; each restart `r` uses `seed + r * 0x9E3779B9 (mod 2^32)`.
-- **Budget** (deterministic): `restarts` × `iterationsPerRestart`; early stop on **plateau** = `plateauIterations` consecutive iterations without best-score improvement (counted, not timed). Initial defaults per `OD-01`.
-- **Safety timeout** (non-deterministic backstop): `safetyTimeoutMs` (FULL `60000`, INCREMENTAL `20000`) checked every 1 024 iterations. If it fires, the best valid state so far is returned with `terminationReason = SAFETY_TIMEOUT` and `solverRun.deterministic = false`. Calibrated budgets should make this rare.
-- **Scope of determinism**: same canonical input, seed, budget options, `optimizerVersion` and Node.js major version. Floating-point `Math.exp` may differ across engines; acceptance tests run on one runtime.
+- **Canonicalization**: `canonicalizeSnapshot` and `canonicalizeAssignments` sort the input by ID. The solver model (`model.js`) is index-based over these sorted arrays, so input order cannot affect results.
+- **PRNG**: Mulberry32 (`prng.js`). Restart `r` uses `deriveRestartSeed(seed, r) = (seed + r × 0x9E3779B9) mod 2^32`. The seed comes from `options.seed`, else `event.optimizerDefaults.seed`, else `20261218`; it must be an integer in `0..2^32−1`.
+- **Budget**: resolved from `options.budget`, else `event.optimizerDefaults.budget`, else `DEFAULT_OPTIMIZER_BUDGET`. Defaults (`OD-01`, kept after the M4 calibration):
+
+  | Field | Default |
+  | :--- | :--- |
+  | `restarts` | 3 |
+  | `iterationsPerRestart` | 150 000 |
+  | `incrementalIterations` | 40 000 |
+  | `plateauIterations` | 25 000 |
+  | `maxRepairSteps` | 2 000 |
+
+  `FULL` runs `restarts` restarts of `iterationsPerRestart` iterations each. `INCREMENTAL` runs one restart of `incrementalIterations`. A restart also stops on **plateau**: `plateauIterations` consecutive iterations without a new best score (an improvement greater than `1e-9`). Iterations are counted, not timed.
+- **Termination reason**: `SAFETY_TIMEOUT` if the timeout fired; `PLATEAU` if every restart ended on the plateau rule; otherwise `ITERATION_BUDGET`.
+- **Safety timeout** (a non-deterministic backstop): `safetyTimeoutMs` is `60000` for `FULL` and `20000` for `INCREMENTAL`, checked every 1 024 iterations. If it fires:
+  - the remaining restarts are skipped;
+  - the best valid state so far is returned, with `terminationReason = SAFETY_TIMEOUT` and `solverRun.deterministic = false`;
+  - a `SAFETY_TIMEOUT` warning is added.
+- **Scope of determinism**: same canonical input, seed, options, `optimizerVersion` (`0.1.0`) and Node.js major version. Wall-clock fields (`solverRun.computeMs`, `stats.timings`) are excluded; tests pin them with an injected clock. `Math.exp` may differ across JavaScript engines. Verified: a repeated run, shuffled input arrays and a separate Node.js process all give deep-equal results (§13, Layer 7).
 
 ### 8.3 Phase 1 — Constructive Initialization (Most-Constrained-First)
-1. Pre-place valid locked assignments; compute per-table remaining seats and remaining wheelchair seats.
-2. Order unplaced confirmed guests: (1) wheelchair + warm, (2) wheelchair, (3) warm, (4) by descending conflict degree, (5) family blocks by descending size, (6) remaining guests; ties broken by ID.
-3. For each guest (or family sub-block that fits a table), choose among **hard-feasible** tables the one with the best greedy soft delta; tie-break by table ID.
-4. **Bounded repair** when a guest has no feasible table: try (a) evicting one unconstrained, unlocked guest from a table that would become feasible and relocating it elsewhere, then (b) a two-step chain. Budget: `maxRepairSteps` (default 2 000).
-5. If any guest remains unplaced: return `NO_SOLUTION_FOUND` with the unplaced guests and blocking constraints — **not** `INFEASIBLE` (only `checkFeasibility` proofs produce `INFEASIBLE`).
+1. **Base state**: valid locks (from `auditLockedAssignments`) are pinned, each confirmed through the constraint registry. In `INCREMENTAL` mode the retained baseline assignments are added (§9).
+2. **Static priority** (`model.staticRank`), in this order:
+   1. class: wheelchair + warm, then wheelchair, then warm, then unconstrained;
+   2. conflict degree, highest first;
+   3. family size, largest first;
+   4. family;
+   5. guest ID.
+3. **Greedy pass with dynamic minimum-remaining-values (MRV)**: repeatedly take the unplaced guest with the fewest currently feasible tables (ties broken by static priority). Seat it at the feasible table that is best by, in order:
+   1. the construction objective: every weighted, applicable preference except `SP-04`, which means nothing on a partial plan;
+   2. the most free seats;
+   3. table order.
+
+   The registry confirms every placement.
+4. **Bounded repair** for a guest with no feasible table:
+   - **Eviction**: remove one unlocked guest from a table that would then admit the guest, and move the evicted guest to its best legal table.
+   - **Two-step chain**: the evicted guest displaces a third guest at another table, and that guest moves to a legal table.
+
+   Each evaluated candidate costs one of `maxRepairSteps`.
+5. **Squeaky wheel**: up to 4 greedy passes in total. Each pass restarts from the base state and places first the guests left unplaced in earlier passes.
+6. **Backtracking fallback**: a depth-first search that starts from the locks-only state and covers all unlocked guests. It uses:
+   - MRV ordering;
+   - forward checking: a guest with zero options ends the branch;
+   - symmetry breaking: only one empty table per `(capacity, available wheelchair seats, zone)` signature is tried.
+
+   The search visits at most `maxRepairSteps` nodes.
+7. **Failure** → `NO_SOLUTION_FOUND`, never `INFEASIBLE`: only `checkFeasibility` proofs produce `INFEASIBLE`. The state is restored to the base, and no partial plan is returned. `diagnostics` contains:
+
+   | Field | Content |
+   | :--- | :--- |
+   | `unplacedGuestIds`, `totalUnplaced` | The guests that could not be seated. |
+   | `unplacedGuests` | Up to 50 guests, each with per-constraint blocking counts from the registry. |
+   | `repairStepsUsed`, `backtrackNodesUsed`, `maxRepairSteps` | Search effort against the budget. |
+   | `searchCompleted` | `true`: the backtracking explored the whole symmetry-reduced space, so no plan exists under the valid locks; the outcome is still `NO_SOLUTION_FOUND` (`ADR-013`). `false`: the node budget cut the search short; raise `maxRepairSteps`. |
+   | `suggestion` | A matching suggestion for the planner. |
 
 ### 8.4 Phase 2 — Simulated Annealing over the Feasible Space
-- **State** (`state.js`): per-table guest lists, counts, wheelchair counts, available wheelchair seats (after locks), family counts per table, and conflict/friend adjacency lists — enabling `O(1)` legality checks and `O(degree)` score deltas.
-- **Move operators (P0)**, sampled with the seeded PRNG:
-  1. **Relocate** (≈ 45%): move one unlocked guest to another table with a free seat.
-  2. **Swap** (≈ 40%): swap two unlocked guests at different tables.
-  3. **Family-block move** (≈ 15%): move/swap a family's sub-group at one table with an equal-size set of unlocked guests at another table.
-  4. **3-way rotation** — `P2` stretch operator (disabled by default; enabled via options when implemented).
-- **Invariant preservation**: every move is checked through the constraint registry's `checkMove` for `HC-01` (capacity), `HC-02` (conflicts), `HC-03` (wheelchair users ≤ available wheelchair seats at the table) and `HC-04` (warm zone) for **every** guest it touches, and it never moves a locked guest. `HC-05`/`HC-06` are preserved by construction (moves permute confirmed guests only; no guest is added or removed), and `HC-07` is guaranteed by Phase 3 (table-level counts within capacity and wheelchair limits always admit a valid seat numbering). The final `validatePlan` postcondition re-checks all seven.
-- **Acceptance**: maximize score; improving moves are always accepted; worsening moves are accepted with probability `exp(Δ/T)`; `T` cools geometrically from `T0` (calibrated deterministically from a seeded sample of move deltas) to `Tmin`. The best state across restarts is kept.
+- **State** (`state.js`, `SolverState`): per-table member lists, counts and wheelchair counts, per-family per-table counts, and raw `SP-01`..`SP-05` accumulators.
+  - `evaluate(move)` returns the new total of a tentative move in `O(movers × (conflict/friend degree + family size))` without changing the assignment.
+  - `apply` commits the move.
+  - `verify()` recomputes all bookkeeping from scratch; the tests use it.
+- **Move operators** (`moves.js`). The move kind is sampled with `moveMix`: relocate `0.45`, swap `0.40`, family-block `0.15`.
+  1. **Relocate**: a random unlocked guest moves to another table. With probability `0.5` this is the table of a random family member or friend (a guided move); otherwise it is a uniformly random table.
+  2. **Swap**: a random unlocked guest swaps tables with a random guest at a target table, chosen the same way. The proposal is discarded if the second guest is locked.
+  3. **Family-block**: the unlocked members of a random family who sit at one table move together to another table. With probability `0.7` the target already holds other family members. If the target lacks room, the members swap with an equal number of random unlocked non-family guests from it.
+  4. **3-way rotation**: a `P2` stretch operator, not implemented.
+- **Two-tier legality** (`legality.js`):
+  1. `fastLegality` is an index-based pre-screen. It rejects a move if it touches a locked guest, moves a guest twice, or violates `HC-01`..`HC-04` for any arriving guest, checked against the final composition of the destination table.
+  2. `registryViolation` then confirms **every** pre-screen-legal move through the validator registry's `checkMove(ctx, { guestId, toTableId, tableGuestIds, availableWheelchairSeats })` before the move is applied.
+
+  A property test checks that the two tiers agree on random moves.
+- **`HC-05`–`HC-07`**: their registry `checkMove` returns `null`, so other mechanisms cover them.
+  - `HC-05`/`HC-06` hold by bookkeeping. The model contains only confirmed guests, and moves only permute table membership, so each guest keeps exactly one table. `verify()` and the move tests check this.
+  - `HC-07` holds because two table-level invariants always admit a valid seat numbering: count ≤ capacity, and wheelchair users ≤ available wheelchair seats. Phase 3 throws `InternalInvariantError` if either is broken.
+  - The final `validatePlan` postcondition independently re-checks all seven constraints.
+- **Rejected moves never change the state**: the pre-screen and `evaluate` use scratch marks that are reset afterwards. A property test fingerprints the state to check this.
+- **Acceptance** (Metropolis): a move with `Δ ≥ 0` is always accepted. A move with `Δ < 0` is accepted with probability `exp(Δ/T)`, using one PRNG draw (only worsening moves draw).
+- **Cooling**: geometric, `T(i) = T0 · (Tmin/T0)^(i/N)`, where `N` is the restart's iteration budget.
+- **Calibration** (deterministic, per restart): `calibrationSamples` (200) moves are proposed from the start state with the restart's PRNG, and only the legal ones are kept. Then `T0 = meanWorseningΔ / −ln(initialAcceptance)` and `Tmin = T0 · finalTemperatureRatio`. If no worsening move was sampled, the mean non-zero `|Δ|` is used instead, and if there is none, `1e-3`.
+
+  Defaults (`DEFAULT_ANNEALING`, calibrated in M4):
+
+  | Mode | `initialAcceptance` | `finalTemperatureRatio` |
+  | :--- | :--- | :--- |
+  | `FULL` | `0.1` | `0.01` |
+  | `INCREMENTAL` | `1e-6` | `0.001` |
+
+  `INCREMENTAL` starts almost greedy because every move of a retained guest costs `SP-05`. With `0.05`, it never improved the baseline (measured in M4).
+- **Best retention**: a restart returns its best state (an improvement greater than `1e-9`), not its final state.
+- **Multi-start**: every restart begins from the same constructed state with its own seed stream.
+  - The candidates are the construction result plus each restart's best state.
+  - Each candidate goes through Phase 3 and is scored with the authoritative `scorePlan`. The highest total wins; ties go to the earliest candidate.
+  - `result.selection` records `source`, `restartIndex` and `candidateScores`.
+  - `result.restarts[]` records, per restart: seed, `T0`/`Tmin`, calibration, termination reason, start, best and authoritative scores, and move statistics (iterations, accepted, rejected, illegal by constraint, per-kind counts, registry vetoes).
 
 ### 8.5 Phase 3 — Seat Assignment (`seatAssigner.js`)
-Per table: keep locked guests on their seats; place wheelchair users on free seats `1..wheelchairSlots`; order remaining guests by family, then friend links, so family members are consecutive around the ring (best-effort adjacency, `FR-07`); fill `STANDARD` seats first, then any leftover wheelchair seats. `slotType` is derived from `seatNumber`.
+Seats are assigned per table, using the domain's `getTableSeatSlots`:
+1. Locked guests keep their seats.
+2. When a baseline exists and `SP-05` is weighted, wheelchair users keep a free baseline wheelchair seat.
+3. Other wheelchair users take free wheelchair seats: first seats not wanted by retained guests, then the lowest number.
+4. When the baseline is being preserved, other guests keep their free baseline seat at the same table.
+5. Everyone else is ordered by family and then by friend links, so family members sit consecutively and linked groups sit next to each other (best-effort ring adjacency, `FR-07`). They fill free `STANDARD` seats first, then any leftover `WHEELCHAIR` seats.
+
+`slotType` is derived from `seatNumber` (`HC-07`). If a table-level invariant is broken, Phase 3 throws `InternalInvariantError`.
 
 ### 8.6 Phase 4 — Explanations & Diff (`explainer.js`, `planDiff.js`)
-Explanation tags (`P1` display): `WARM_ZONE_REQUIRED`, `WHEELCHAIR_SEAT_ASSIGNED`, `FAMILY_COHESION`, `FRIEND_GROUP`, `PREFERRED_ZONE_MATCH`, `LOCKED_BY_PLANNER`, `PRESERVED_FROM_PREVIOUS_PLAN`. `PlanDiff`: `added`, `removed`, `moved` (table changed), `reseated` (same table, new seat), `unchanged`, `unlockedDueToInvalidity`, and `churnRate = moved / |guests confirmed in both plans|`.
+- **Explanations** use the domain's `EXPLANATION_TAG` values, always in this order:
+  1. `LOCKED_BY_PLANNER`
+  2. `WARM_ZONE_REQUIRED`
+  3. `WHEELCHAIR_SEAT_ASSIGNED` (with the seat number)
+  4. `FAMILY_COHESION` (*"Seated with k of n other ⟨family⟩ members."*)
+  5. `FRIEND_GROUP`
+  6. `PREFERRED_ZONE_MATCH`
+  7. `PRESERVED_FROM_PREVIOUS_PLAN` (same table, or same table and seat)
+  8. `GENERAL_PLACEMENT`, the generic fallback: used alone, and only when none of the others applies (*"Seat meets all required seating rules; no more specific reason was identified."*)
+
+  So every assignment has at least one tag. The fallback text must be true for every guest who gets it, including a guest whose preferred zone was missed or whose table was decided by a conflict. It therefore states only what the `validatePlan` postcondition guarantees, and names no reason (`ADR-014`).
+- **Summary** (`ADR-015`): every assignment of a `SUCCEEDED` result also has `explanationSummary`, the same reasons as one sentence (`AC-14`). Example: *"Requires warm seating; placed at WARM table Table 05; seated with 2 of 3 other Dhillon Family members."*
+  - Each reason is written once, as a clause. A tag's `message` is its clause as a sentence. The summary is all clauses of the guest, in tag order, joined with `; `.
+  - With a single tag, the summary equals its message. This includes the `GENERAL_PLACEMENT` fallback.
+  - So the summary is never empty, says neither more nor less than the tags, and is as deterministic as they are.
+  - There is no length limit. On the sample wedding the median and maximum are 53 and 193 characters in `FULL` mode, and 107 and 247 in `INCREMENTAL` mode, where most guests also have `PRESERVED_FROM_PREVIOUS_PLAN`.
+
+  Tags and summaries are built after the winning candidate has been selected, so they cannot affect feasibility, assignments or scores.
+- **`PlanDiff`** (`computePlanDiff`, exported) has two parts:
+  - `summary`, stored as `SeatingPlan.diffSummary`: counts for `added`, `removed`, `moved`, `reseated` and `unchanged`, plus `unlockedDueToInvalidity` (guest IDs) and `churnRate = moved / |guests in both plans|` (0 when no guest is in both).
+  - `details`: the `added`, `removed` and `unchanged` guest IDs, plus `moved[] { guestId, fromTableId, toTableId, fromSeatNumber, toSeatNumber }` and `reseated[] { guestId, tableId, fromSeatNumber, toSeatNumber }`.
+
+  When a guest has several assignments, the first in canonical order is used.
 
 ### 8.7 Scoring
-Implements requirements §3 exactly: per-component scores in `[0,1]`, applicability, normalization by applicable weight sum. Each preference module provides an incremental `delta` used by Phase 2 and a full `score` used for verification; tests assert that accumulated deltas equal a full recomputation.
+- `scorePlan` (requirements §3) remains the authority. Candidate selection, `initialScore`, `scoreBreakdown` and the postcondition all use it.
+- Incremental scoring lives in `state.js` (decision in §2.1). Each component has an accumulator:
+  - `SP-01`: pairs per family, against `familyIdealPairs`;
+  - `SP-02`: matched friend priorities;
+  - `SP-03`: matched zone preferences;
+  - `SP-04`: the sum of utilization terms over used tables (`τ = 0.6`);
+  - `SP-05`: the count of guests retained at their baseline table.
 
-### 8.8 Suitability for ~400 Guests / 45–50 Tables (analysis, unmeasured)
-- Each iteration costs `O(degree + family-block size)`; with ~400 guests and ~100 relationships this is tens of operations, so ~450 000 iterations are expected to complete within a few seconds on one vCPU. **This is an estimate; the M4 benchmark must measure it.**
-- Memory use is small (< 50 MB expected); the 1 769 MB Lambda setting is chosen for CPU, not memory (§11.1).
-- **Known failure/weak cases**: (1) dense conflict graphs where greedy clique search misses the proof → `NO_SOLUTION_FOUND`; (2) warm capacity exactly equal to warm demand with many conflicts among warm guests — repair may need more steps; (3) very large families plus tight tables — family-block moves help but may plateau; (4) `SAFETY_TIMEOUT` on slow hardware breaks determinism (reported, not hidden).
+  The accumulators are combined with the same applicability rules and normalization as `combineScores`, and they respect the mode and weights.
+- During search, `SP-05` uses the table-level proxy `sameTable / |R|`, because seats are chosen only in Phase 3. The proxy equals the validator's value when Phase 3 keeps every retained guest's baseline seat. With wheelchair-seat contention, the real value lies in `[0.85 × proxy, proxy]`.
+- **Verified**:
+  - After random sequences of every move kind, the accumulated `FULL` score equals `scorePlan` to within `1e-9`, including on the 400-guest sample.
+  - The `INCREMENTAL` score equals a table-level oracle.
+  - The real-seat `SP-05` stays within the bound above.
+
+### 8.8 Performance at ~400 Guests / 48 Tables (measured in M4, local)
+- **Environment**: Node `v24.16.0`, Windows 11, Intel i5-1340P, default budgets. Sample wedding: 440 guests (400 confirmed), 48 tables, 69 families, 141 relationships. Not yet measured on Lambda (M6).
+- **`FULL`**, 10 seeds:
+  - solver compute: median `290.1 ms`, p95 `321.9 ms`;
+  - iterations: 424 461–450 000;
+  - score: `56.53` after construction → median `73.53` (range `73.07`–`74.20`);
+  - zero violations.
+
+  Phase times for seed `20261218`:
+
+  | Feasibility | Construction | Annealing | Seats | Scoring | Validation |
+  | :--- | :--- | :--- | :--- | :--- | :--- |
+  | `2.6 ms` | `21.7 ms` | `285.0 ms` | `2.7 ms` | `3.7 ms` | `2.0 ms` |
+- **`INCREMENTAL`** (`AC-06` scenario), 10 seeds: median `29.7 ms`, p95 `40.0 ms`; at least `99.49%` of unaffected guests kept; score gain `+0.02` to `+0.41`.
+- **Memory**: peak process RSS `131.2 MiB` (the whole Node.js process); heap used at most `53.5 MiB`.
+- **Known weak cases**:
+  1. Greedy traps depend on the bounded backtracking. If `maxRepairSteps` is too small, the result is `NO_SOLUTION_FOUND` with `searchCompleted: false`.
+  2. Backtracking is exponential in the worst case. Large hard instances (dense conflicts with tight warm or wheelchair capacity) can use up the budget without a proof.
+  3. Large families with tight tables may plateau.
+  4. A `SAFETY_TIMEOUT` breaks determinism. This is reported, not hidden.
+  5. In the M4 calibration runs, `INCREMENTAL` moved about 12% of unaffected guests to gain score when the baseline was weak (construction-only). Raise the `SP-05` weight to keep more guests in place. From optimized baselines (the `AC-06` setting) it kept at least `99.49%`.
+
+### 8.9 Public API & Result Contract (`index.js`)
+- `optimizeSeating({ snapshot, mode = 'FULL', baselineAssignments?, baselinePlan?, options? })`.
+- `reoptimizeSeating({ snapshot, baselineAssignments, baselinePlan?, mode = 'INCREMENTAL', options? })` throws `InputValidationError` without `baselineAssignments`. `INCREMENTAL` mode always requires a baseline.
+- `options`:
+  - `seed`, `weights`;
+  - `budget { restarts, iterationsPerRestart, incrementalIterations, plateauIterations, maxRepairSteps }`;
+  - `preserveLocked` (default `true`);
+  - `safetyTimeoutMs`, `now`, `planId`, `timestamp`;
+  - `annealing { initialAcceptance, finalTemperatureRatio, calibrationSamples, moveMix }`.
+- Also exported: `OPTIMIZER_OUTCOME`, `MAX_DIAGNOSTIC_GUESTS`, `DEFAULT_ANNEALING`, `DEFAULT_SEED`, `OPTIMIZER_VERSION`, `resolveOptimizerOptions`, `Mulberry32`, `createPrng`, `deriveRestartSeed`, `RESTART_SEED_STEP`, `computePlanDiff`.
+- **Fields in every result**:
+  - `outcome`, `mode`, `optimizerVersion`;
+  - `feasibility`: the `checkFeasibility` report;
+  - `warnings`: feasibility warnings, plus `LOCKED_ASSIGNMENT_UNLOCKED`, `BASELINE_NEWER_THAN_SNAPSHOT` and `SAFETY_TIMEOUT`;
+  - `solverRun { seed, budget, iterations, terminationReason, computeMs, deterministic }`;
+  - `stats.timings`: wall-clock time per phase.
+- **Fields per outcome**:
+
+  | Outcome | Fields |
+  | :--- | :--- |
+  | `INVALID_INPUT` | `inputErrors` |
+  | `INFEASIBLE` | `blockers` |
+  | `NO_SOLUTION_FOUND` | `diagnostics`, `construction` |
+  | `SUCCEEDED` | `assignments` (`ExplainedSeatAssignment[]` in canonical guest order: each has at least one explanation and a non-empty `explanationSummary`, §8.6), `scoreBreakdown`, `initialScore`, `validation`, `restarts`, `selection`, `construction`, `retention` (`INCREMENTAL`), `diff` (with a baseline), `baseline` (staleness, with `baselinePlan`), `planFields` |
+
+  `planFields` holds the `SeatingPlan` fields that M5 persists: `sourceMode`, `parentPlanId`, `inputDataVersion`, `inputCounts`, `expectedAssignmentCount`, `optimizerVersion`, `solverRun`, `scoreBreakdown`, `validationSummary` and `diffSummary`.
 
 ---
 
 ## 9. RSVP Re-Optimization (`reoptimizer.js`)
 
 ### Mode A — `INCREMENTAL` (default)
-1. **Baseline**: `baselinePlanId` (default `event.activePlanId`; must be `ACTIVE`, `DRAFT` or `ARCHIVED`) and the current snapshot.
-2. **Prune**: remove assignments of guests now `PENDING`/`DECLINED` or deleted (`HC-06`).
-3. **Audit**: any remaining assignment that now violates `HC-01`..`HC-04` or `HC-07` (e.g., guest now needs warm seating, table shrunk, new conflict) is removed and its guest queued; if it was locked it is unlocked and recorded in `unlockedDueToInvalidity` with a warning.
-4. **Pin** remaining valid locked assignments (`preserveLocked`, default true).
-5. **Place** queued and newly confirmed guests: direct placement into free hard-feasible seats maximizing family/friend affinity → bounded repair (relocate unlocked guests to free a needed wheelchair/warm seat) → short annealing pass with `INCREMENTAL` weights (`SP-05` = 30) and `incrementalIterations` budget.
-6. **Classify**: proven `INFEASIBLE` (pre-check with locks), `NO_SOLUTION_FOUND`, or `SUCCEEDED` — identical to `FULL`.
-7. **Diff** against the baseline.
+1. **Baseline**: `baselineAssignments` (required) and the current snapshot. An optional `baselinePlan { id, inputDataVersion }` adds `result.baseline { planId, inputDataVersion, currentDataVersion, stale }` (via the domain's `isPlanStale`). If the baseline claims a newer `dataVersion` than the snapshot, a `BASELINE_NEWER_THAN_SNAPSHOT` warning is added. In M5 the backend chooses `baselinePlanId`: by default `event.activePlanId`, which must be `ACTIVE`, `DRAFT` or `ARCHIVED`.
+2. **Feasibility**: `F1`–`F8` run with valid locks pre-placed. An RSVP surge above capacity returns `INFEASIBLE` and does not change the baseline.
+3. **Lock audit** (`auditLockedAssignments`): invalid locks are unlocked, with a `LOCKED_ASSIGNMENT_UNLOCKED` warning that gives the reason, and listed in `PlanDiff.unlockedDueToInvalidity`. Valid locks are pinned (`preserveLocked`, default true).
+4. **Prune and audit** (`retainBaseline`): baseline entries are processed in canonical order, using the first entry per guest.
+   - Guests who are now `PENDING`/`DECLINED`, or who were deleted, are pruned (`HC-06`).
+   - A still-confirmed guest is re-queued if its entry is no longer valid. The recorded reason is one of `LOCK_INVALIDATED`, `UNKNOWN_TABLE`, `INVALID_SEAT_NUMBER`, `DUPLICATE_SEAT_SLOT`, `HC-03` (a wheelchair user no longer in a wheelchair seat), or the ID of the constraint the registry reports (`HC-01`..`HC-04`).
+   - Every other guest is retained at their baseline table.
+5. **Place** re-queued and newly confirmed guests with Phase 1:
+   1. direct placement;
+   2. eviction or chain repair, which may relocate retained unlocked guests;
+   3. squeaky-wheel passes;
+   4. the backtracking fallback, which restarts from the locks only and may therefore move retained guests.
+6. **Anneal**: one restart of `incrementalIterations` with `INCREMENTAL` weights (`SP-05` = 30) and the near-greedy calibration (§8.4). Phase 3 keeps baseline seats where possible.
+7. **Classify**: `INVALID_INPUT`, proven `INFEASIBLE`, `NO_SOLUTION_FOUND` or `SUCCEEDED`, exactly as in `FULL` mode.
+8. **Report**: `diff` against the baseline, and `retention { retained, lockedPinned, requeued[{ guestId, reason }], pruned, newlyPlaced }`.
 
 ### Mode B — `FULL`
-Runs the full pipeline from scratch (honouring valid locks when `preserveLocked = true`) and still computes `PlanDiff` against the baseline for visibility.
+Runs the full pipeline from scratch, honouring valid locks when `preserveLocked = true`, and still computes the `PlanDiff` against the baseline for visibility. With the default `FULL` weights (`SP-05` = 0), the baseline does not affect the score.
 
 ---
 
@@ -794,20 +997,37 @@ DynamoDB transactions are authorized on their **underlying item actions** (verif
 
 ## 13. Testing & Debugging Strategy
 
-> **Verification policy**: tests are reported as passing only after they have actually been executed against implemented code. As of M3, Layers 1–4 and validator parts of Layer 5 (`F1`–`F5` brute-force exactness, `F1`–`F8` soundness, `validatePlan` invariants, determinism, and score bounds) are implemented and passing (`15` files, `70` tests). Layer 5 items (a)/(d-optimizer)/(e) and Layers 6–14 remain planned for M4–M8.
+> **Verification policy**: tests are reported as passing only after they have actually been executed against implemented code.
+>
+> As of the M4 finalization, Layers 1–7 and 9 are implemented and passing (`34` files, `248` tests: domain `44`, validator `54`, optimizer `150`), including all of Layer 5. Layer 8 was run locally with `npm run bench:optimizer`; the Lambda repeat is planned for M6. Layers 10–14 remain planned for M5–M8.
 
-Installed through M3: ESLint 10 (`eslint`, `@eslint/js`, `globals`), Vitest 5 (`vitest`), `fast-check` (`^5.0.1`). Planned for M5+: `aws-sdk-client-mock`, React Testing Library + jsdom, Playwright, optional DynamoDB Local (Docker).
+Installed through M4 (M4 added no dependencies): ESLint 10 (`eslint`, `@eslint/js`, `globals`), Vitest 5 (`vitest`), `fast-check` (`^5.0.1`). Planned for M5+: `aws-sdk-client-mock`, React Testing Library + jsdom, Playwright, optional DynamoDB Local (Docker).
+
+**Always `await fc.assert(...)`** in an `async` test: in `fast-check` 5 it returns a promise, even for synchronous properties. Without the `await`, a failing property becomes an unhandled rejection: the run still exits with code `1`, but the test itself is listed as passed. ESLint enforces the `await` in every JavaScript file, also for `fc.sample` and `fc.statistics`. It recognises the calls by the name `fc`, so it also requires the import form `import * as fc from 'fast-check'`.
+
+**A property must be able to fail.** Two guards check this in the validator tests: the five properties of `validator.property.test.js` must fail on 17 deliberately broken validators, and the properties in `arbitraryPlans.property.test.js` must have met every violation code and every lock rejection reason.
+
+Optimizer test files (M4):
+
+| Area | Files |
+| :--- | :--- |
+| Shared helpers | `test/helpers/` (builders, a solver harness with oracle scoring and validation, an oracle for tags, messages and summaries, rich and RSVP-churn scenarios) |
+| Module unit tests | `test/unit/` — `prng`, `options`, `state`, `legality`, `moves`, `incrementalScoring`, `constructive`, `annealing`, `seatAssigner`, `explainer`, `planDiff`, `reoptimizer` |
+| End-to-end | `test/unit/optimizeSeating.test.js`, `test/unit/reoptimizeSeating.test.js`, `test/unit/explanationCoverage.test.js` |
+| Properties | `test/property/optimizer.property.test.js` |
+| Determinism | `test/determinism.test.js` |
+| Benchmark | `test/benchmark/wedding400.bench.js` (a plain Node script, not a Vitest file) |
 
 | # | Layer | Tool | What is tested | Milestone |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | **Domain unit** | Vitest | Factories, `IV-01`..`IV-06`, ID helpers (deterministic import IDs), relationship normalization, canonicalization, sample-wedding generator determinism and statistics (400 confirmed, overlap guests, warm demand > supply). | M2 |
-| 2 | **Hard-constraint verification** | Vitest | One failing and one passing fixture per `HC-01`..`HC-07` and per violation code; compound wheelchair+warm; locked non-wheelchair guest in wheelchair seat; `slotType` mismatch. | M3 |
-| 3 | **Feasibility** | Vitest | `AC-02` cases (`F1`–`F5` with exact deficits), clique proofs `F6`–`F8`, warnings, locked-seat accounting. | M3 |
-| 4 | **Soft-preference scoring** | Vitest | Hand-computed fixtures for each `SP-*`, applicability/normalization (score ∈ [0,100] for random weights), same-family friend edges excluded, `delta` vs full recompute equality. | M3 |
-| 5 | **Property-based** | fast-check | (a) Any optimizer output on random small valid instances passes `validatePlan`; (b) `F1`–`F5` agree with a brute-force solver on tiny conflict-free instances (confirms the exactness claim, §7.1); (c) `INFEASIBLE` is only returned when brute force finds no solution; (d) scores always in [0,100]; (e) move operators preserve invariants. | M3–M4 |
-| 6 | **Optimizer unit** | Vitest | PRNG sequence, constructive ordering, repair, each move operator, seat assigner (wheelchair seats, locked seats, family adjacency), explanations, `PlanDiff`. | M4 |
+| 1 | **Domain unit** | Vitest, fast-check | Factories, `IV-01`..`IV-06`, ID helpers (deterministic import IDs), relationship normalization, canonicalization, sample-wedding generator determinism and statistics (400 confirmed, overlap guests, warm demand > supply), the `EXPLANATION_TAG` values, and (property-based) explanations passing through factories and canonicalization unchanged. Canonical order of malformed entries. | M2, M4 |
+| 2 | **Hard-constraint verification** | Vitest, fast-check | One failing and one passing fixture per `HC-01`..`HC-07` and per violation code; compound wheelchair+warm; locked non-wheelchair guest in wheelchair seat; `slotType` mismatch. Property-based: on arbitrary plans, the validator reports exactly the violations that an independent oracle finds. | M3, M4 |
+| 3 | **Feasibility** | Vitest, fast-check | `AC-02` cases (`F1`–`F5` with exact deficits), clique proofs `F6`–`F8`, warnings, locked-seat accounting, and `F1`–`F5` against brute force on every small conflict-free instance (§7.1). | M3, M4 |
+| 4 | **Soft-preference scoring** | Vitest | Hand-computed fixtures for each `SP-*`, applicability/normalization (score ∈ [0,100] for random weights), same-family friend edges excluded, `delta` vs full recompute equality (the deltas live in the optimizer's `state.js` and are tested in M4, §2.1). | M3 (deltas M4) |
+| 5 | **Property-based** | fast-check | (a) Any optimizer output on random small valid instances passes `validatePlan`; (b) `F1`–`F5` agree with a brute-force solver on tiny conflict-free instances (confirms the exactness claim, §7.1); (c) `INFEASIBLE` is only returned when brute force finds no solution; (d) scores always in [0,100]; (e) move operators preserve invariants. M4 adds: (f) optimizer outcomes agree with brute force (feasible ⇒ `SUCCEEDED`; `NO_SOLUTION_FOUND` ⇒ no plan exists and `searchCompleted`); (g) incremental score = full recomputation; (h) the fast pre-screen agrees with the registry, and rejected moves do not change state; (i) annealing never loses feasibility, and its best score never falls below any accepted state; (j) `INCREMENTAL` after declines always succeeds and keeps valid locks; (k) feasible but difficult instances (full tables, dense conflicts) are never reported as infeasible, and end without a plan only when the budget runs out (`searchCompleted: false`); (l) every seated guest has at least one valid explanation tag and a summary, and all tags and texts match an independent oracle; (m) on arbitrary plans, the validator's violations equal an independent oracle's, in any input order; (n) the lock audit accepts exactly the locks that can hold together, and `F1`–`F8` stay sound (without conflicts: exact) around them. | M3–M4 |
+| 6 | **Optimizer unit** | Vitest | PRNG sequence (BigInt reference), source hygiene (no `Math.random`/`Date.now`), options, state bookkeeping, legality per `HC-01`..`HC-07`, each move operator (locks, coverage, rejected-move integrity), incremental scoring against `scorePlan` per move kind, constructive ordering, MRV, eviction/chain repair, backtracking and budget exhaustion, annealing (acceptance, cooling, calibration, restart streams, best retention, safety timeout), seat assigner (wheelchair seats, locked seats, baseline seats, family adjacency), explanation tags and summaries, `PlanDiff`, retention reasons, and end-to-end outcomes (`AC-02`, `AC-03`, `AC-04`). | M4 |
 | 7 | **Determinism** | Vitest | Same seed → deep-equal output (in-process and in a child process); shuffled input → same output; different seeds → valid outputs; `SAFETY_TIMEOUT` sets `deterministic: false` (injected clock). | M4 |
-| 8 | **400-guest benchmark** | Vitest bench / script | Sample wedding, `FULL` and `INCREMENTAL`: median and p95 compute time over ≥ 5 seeds, iterations, score, `terminationReason`; record Node version and machine. Results are logged in `DEVELOPMENT_LOG.md` only when actually run; compared against `NFR-01`/`NFR-02` targets; used to set `OD-01` budgets. Repeat on the deployed Lambda in M6. | M4, M6 |
+| 8 | **400-guest benchmark** | Node script (`npm run bench:optimizer`) | Sample wedding, `FULL` and `INCREMENTAL`: median and p95 compute time over ≥ 5 seeds, iterations, score, `terminationReason`; record Node version and machine. Results are logged in `DEVELOPMENT_LOG.md` only when actually run; compared against `NFR-01`/`NFR-02` targets; used to set `OD-01` budgets. Repeat on the deployed Lambda in M6. | M4, M6 |
 | 9 | **Incremental RSVP** | Vitest | `AC-06` scenario; locked-invalid cases; newly confirmed wheelchair+warm guest requiring repair; surge above capacity → `INFEASIBLE`; churn metric correctness. | M4 |
 | 10 | **DynamoDB repository** | Vitest + `aws-sdk-client-mock`; optional DynamoDB Local | Key builders; conditional expressions; `409` mapping; transaction builders (≤ 100 actions, no duplicate items); batch writer chunking, `UnprocessedItems` retry/backoff with fake timers, failure reporting; staged plan state machine (`STAGING → DRAFT → ACTIVE`, `ABANDONED` never activatable); import idempotency/resume. | M5 |
 | 11 | **Backend integration** | Vitest (in-memory repositories + mocked SFN) | Route auth (`401`/`403`), ownership, validation errors (`400`/`422`), batch RSVP atomicity (`AC-07`), activation re-validation (`AC-09`), Step Functions task handlers: idempotent retries, outcome mapping, payload size `< 8 KB` (`AC-11`), mid-staging failure (`AC-08`). | M5 |
@@ -841,6 +1061,22 @@ Installed through M3: ESLint 10 (`eslint`, `@eslint/js`, `globals`), Vitest 5 (`
 9. **ADR-009 — Iteration-based search budgets with a separate safety timeout** *(new)*. Deterministic results under identical inputs; the wall-clock safety timeout is a non-deterministic backstop whose use is recorded.
 10. **ADR-010 — Event `dataVersion` for stale-plan detection** *(new)*. One monotonically increasing counter per event, bumped atomically with every seating-input change, recorded on each plan; activation re-validates and conditions on it.
 11. **ADR-011 — Deterministic, create-only bulk import** *(new)*. IDs derived from `externalId` prevent duplicates despite non-atomic `BatchWriteItem`; existing entities are skipped; imports are resumable by `importId`.
+12. **ADR-012 — Incremental scoring in the optimizer, registry-confirmed moves** *(M4)*.
+    - **Decision**: soft-preference deltas live in `optimizer/src/state.js` rather than as validator `delta(state, move)` methods. Every search move passes a fast index-based pre-screen **and** the validator's `checkMove` registry before it is applied.
+    - **Why**: the validator cannot depend on optimizer state (§2), and the validator stays the single reference. Tests check the deltas against `scorePlan`. The final `validatePlan` postcondition is kept as an independent safeguard.
+    - **Trade-off**: a new preference needs an accumulator term in `state.js` as well as its validator module.
+13. **ADR-013 — `INFEASIBLE` only from `F1`–`F8`; a search without a result is `NO_SOLUTION_FOUND`** *(M4 follow-up, resolves `OD-09`)*.
+    - **Decision**: only `checkFeasibility` produces `INFEASIBLE`, before any search. When the search ends without a plan, the outcome is `NO_SOLUTION_FOUND`, even if the backtracking examined the whole space. `diagnostics.searchCompleted` records whether it did. Requirements §4, `AC-03` and the result API are unchanged.
+    - **Why**: an `F1`–`F8` proof names the failing check, the deficit and the guests involved, so it can be verified without trusting the optimizer. An exhausted search has no such evidence, and its conclusion holds only for the current locks.
+    - **Trade-off**: some inputs that the search has shown to have no plan are still reported as `NO_SOLUTION_FOUND`. Clients that need the distinction read `searchCompleted`.
+14. **ADR-014 — One generic explanation tag as the fallback** *(M4 follow-up, resolves `OD-10`)*.
+    - **Decision**: the domain's `EXPLANATION_TAG` gains `GENERAL_PLACEMENT`. `buildExplanations` uses it alone, only when no specific tag applies. `SeatAssignment` keeps its shape and its `[]` default, so existing data stays valid.
+    - **Why**: `AC-14` requires at least one tag per assignment, and the tag must not claim more than the solver knows. `BEST_AVAILABLE_SEAT`, the name first proposed in M4, would have implied optimality. A text such as "no preference applies" would be false for a guest whose preference was missed.
+    - **Trade-off**: the fallback tells the planner only that the seat is valid. It does not say which preference was missed or which conflict mattered.
+15. **ADR-015 — The explanation summary is an extra field of the optimizer's assignments** *(M4 finalization, completes `AC-14` at optimizer level)*.
+    - **Decision**: each assignment of a `SUCCEEDED` result carries `explanationSummary`, one sentence made of the same clauses as its tag messages (§8.6). The domain's `SeatAssignment` and `createSeatAssignment` are unchanged.
+    - **Why**: `AC-14` asks for a summary on optimizer output only. A domain field would need a default for assignments that were made by hand or stored earlier. Because tags and summary share their clauses, they cannot contradict each other, and the summary cannot claim a reason that has no tag.
+    - **Trade-off**: `createSeatAssignment` drops the field, so M5 must copy it when it stores a plan. A summary with many reasons gets long; the UI can show the tag messages as a list instead.
 
 ---
 
@@ -851,7 +1087,7 @@ Installed through M3: ESLint 10 (`eslint`, `@eslint/js`, `globals`), Vitest 5 (`
 | **M1** | Architecture & docs | Four authoritative documents; Task 2 independent review | **Completed** (review 2026-12-18) |
 | **M2** | Monorepo scaffolding & domain | npm workspaces, `eslint.config.js` boundaries, `vitest.config.js` projects, `packages/domain` (enums, models, IDs, `IV-*`, canonicalization, utilities, `generateSampleWedding`) + tests | **Completed** (2026-12-18) |
 | **M3** | Validator | `F1`–`F8`, `HC-01`..`HC-07` registry, `SP-01`..`SP-05` + normalization, `validatePlan`, `validateAdjustment` + unit/property tests | **Completed** (2026-12-18) |
-| **M4** | Optimizer | PRNG, state, constructive + repair, annealing (relocate/swap/family-block), seat assigner, re-optimizer, diff, explanations + determinism tests + 400-guest benchmark | Not Started |
+| **M4** | Optimizer | PRNG, state, constructive + repair, annealing (relocate/swap/family-block), seat assigner, re-optimizer, diff, explanations + determinism tests + 400-guest benchmark | **Completed** (2026-12-18; local benchmark, Lambda repeat in M6) |
 | **M5** | Persistence & backend | Repositories, batch writer, transactions, staged plans, import, services, HTTP router, Step Functions task handlers + tests | Not Started |
 | **M6** | AWS infrastructure | `template.yaml`, ASL definition, Cognito, IAM, `amplify.yml`; dev deployment; AWS integration tests | Not Started |
 | **M7** | Frontend | Auth, events, guests/families, tables/zones, import + sample wedding, dashboard, optimize/re-optimize, batch RSVP, activation, diff summary + component tests | Not Started |

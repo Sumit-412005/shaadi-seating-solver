@@ -152,6 +152,28 @@ describe('validateAdjustment', () => {
     });
     expect(swapLocked.isValid).toBe(false);
     expect(swapLocked.errors[0].code).toBe('GUEST_LOCKED');
+
+    // ... also when the locked guest is named second
+    const swapLockedSecond = validateAdjustment({
+      snapshot,
+      assignments: lockedRes.assignments,
+      adjustment: { type: ADJUSTMENT_TYPE.SWAP, guestIdA: g2.id, guestIdB: g1.id },
+    });
+    expect(swapLockedSecond.isValid).toBe(false);
+    expect(swapLockedSecond.errors.map((error) => [error.code, error.guestIds])).toEqual([['GUEST_LOCKED', [g1.id]]]);
+  });
+
+  it('reports a null entry in the plan as an HC-07 violation instead of crashing', () => {
+    const { snapshot, assignments, tNeu, g3 } = setupScenario();
+    const adjustment = { type: ADJUSTMENT_TYPE.MOVE, guestId: g3.id, toTableId: tNeu.id, toSeatNumber: 2 };
+    for (const hole of [null, undefined]) {
+      const res = validateAdjustment({ snapshot, assignments: [...assignments, hole], adjustment });
+      expect(res.isValid).toBe(false);
+      expect(res.errors).toEqual([]);
+      expect(res.violations.map((v) => v.code)).toEqual([VIOLATION_CODE.UNKNOWN_REFERENCE]);
+      expect(res.introducedViolations).toEqual([]); // it was there before the move
+      expect(res.assignments.find((a) => a.guestId === g3.id)?.seatNumber).toBe(2);
+    }
   });
 
   it('reports adjustment errors for unknown types, unassigned guests, and pre-existing violations cleanly', () => {

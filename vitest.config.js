@@ -17,6 +17,14 @@ export default defineConfig({
           environment: 'node',
         },
       },
+      {
+        test: {
+          name: 'optimizer',
+          include: ['packages/optimizer/test/**/*.test.js'],
+          environment: 'node',
+          testTimeout: 60_000,
+        },
+      },
     ],
   },
 });

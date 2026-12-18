@@ -313,3 +313,436 @@ Completed Milestone 3 by implementing the complete deterministic constraint vali
 
 ### Next Milestone
 **M4 — Seating Optimizer** (`packages/optimizer`): implement Mulberry32 PRNG, incremental solver state and `delta` scorers, constructive + bounded repair initialization, simulated annealing (relocate, swap, family-block), seat assigner, incremental/full re-optimizer, `PlanDiff`, explanations, determinism tests, and 400-guest benchmark.
+
+---
+
+## 2026-12-18 — M4: Seating Optimizer (`packages/optimizer`)
+
+### Summary
+Completed Milestone 4: a deterministic, constraint-aware seating optimizer in pure JavaScript (ESM + JSDoc). It depends only on `@shaadi/domain` and `@shaadi/validator`. It includes:
+- a seeded Mulberry32 PRNG;
+- an immutable solver model and a separate mutable solver state with incremental `SP-01`..`SP-05` scoring;
+- two-tier move legality (fast pre-screen plus the validator's constraint registry);
+- most-constrained-first construction with eviction and chain repair, squeaky-wheel passes and bounded backtracking;
+- simulated annealing with relocate, swap and family-block moves;
+- deterministic multi-start with authoritative candidate selection;
+- seat assignment, explanations and `PlanDiff`;
+- `INCREMENTAL`/`FULL` re-optimization with lock audit, baseline retention and stale-baseline detection.
+
+Every `SUCCEEDED` result passes a `validatePlan` postcondition. The optimizer test suite has 137 tests in 16 files, and the 400-guest benchmark was run locally.
+
+Not done in M4: backend, persistence, frontend, AWS or RSVP-API work. M5 was not started, and no Git commits were created.
+
+### Files Created / Modified
+- **Root configuration**:
+  - [package.json](./package.json) — added `test:optimizer` and `bench:optimizer` scripts.
+  - [vitest.config.js](./vitest.config.js) — added the `optimizer` project (`packages/optimizer/test/**/*.test.js`, `testTimeout` 60 s).
+- **Optimizer source** (`packages/optimizer/src/`; `index.js` replaces the M2 placeholder, all other files are new):
+  - [index.js](./packages/optimizer/src/index.js) — `optimizeSeating`, `reoptimizeSeating` and the public exports.
+  - [solve.js](./packages/optimizer/src/solve.js) — the pipeline, outcome classification and result contract.
+  - [options.js](./packages/optimizer/src/options.js) — option resolution and validation, `DEFAULT_ANNEALING`.
+  - [prng.js](./packages/optimizer/src/prng.js) — Mulberry32, `deriveRestartSeed`.
+  - [model.js](./packages/optimizer/src/model.js) — the immutable index-based solver model.
+  - [state.js](./packages/optimizer/src/state.js) — `SolverState`, `Move`, incremental scoring.
+  - [legality.js](./packages/optimizer/src/legality.js) — `fastLegality`, `registryViolation`, `blockingConstraintCounts`.
+  - [moves.js](./packages/optimizer/src/moves.js) — relocate, swap and family-block operators.
+  - [constructive.js](./packages/optimizer/src/constructive.js) — MRV greedy construction, repair, backtracking.
+  - [annealing.js](./packages/optimizer/src/annealing.js) — calibration, Metropolis acceptance, geometric cooling, `runAnnealing`.
+  - [seatAssigner.js](./packages/optimizer/src/seatAssigner.js), [explainer.js](./packages/optimizer/src/explainer.js), [planDiff.js](./packages/optimizer/src/planDiff.js), [reoptimizer.js](./packages/optimizer/src/reoptimizer.js).
+- **Optimizer tests** (`packages/optimizer/test/`), all new:
+  - `helpers/`: [builders.js](./packages/optimizer/test/helpers/builders.js), [harness.js](./packages/optimizer/test/helpers/harness.js), [scenarios.js](./packages/optimizer/test/helpers/scenarios.js).
+  - `unit/` (tests per file):
+
+    | File | Tests |
+    | :--- | ---: |
+    | `prng` | 12 |
+    | `options` | 4 |
+    | `state` | 6 |
+    | `legality` | 13 |
+    | `moves` | 6 |
+    | `incrementalScoring` | 8 |
+    | `constructive` | 13 |
+    | `annealing` | 15 |
+    | `seatAssigner` | 8 |
+    | `explainer` | 3 |
+    | `planDiff` | 4 |
+    | `reoptimizer` | 4 |
+    | `optimizeSeating` | 17 |
+    | `reoptimizeSeating` | 9 |
+
+  - [property/optimizer.property.test.js](./packages/optimizer/test/property/optimizer.property.test.js) — 7 `fast-check` properties (150/60/400/80/120/100/100 runs).
+  - [determinism.test.js](./packages/optimizer/test/determinism.test.js) — 8 tests, including a cross-process check.
+  - [benchmark/wedding400.bench.js](./packages/optimizer/test/benchmark/wedding400.bench.js) — a plain Node.js benchmark script.
+- **Authoritative docs**: [PROJECT_CONTEXT.md](./PROJECT_CONTEXT.md), [PROJECT_REQUIREMENTS.md](./PROJECT_REQUIREMENTS.md), [ARCHITECTURE.md](./ARCHITECTURE.md), [DEVELOPMENT_LOG.md](./DEVELOPMENT_LOG.md).
+- `packages/domain` and `packages/validator` were **not** modified.
+
+### Dependencies Added
+None. `@shaadi/optimizer` depends only on `@shaadi/domain` and `@shaadi/validator` (`0.1.0`). The existing ESLint boundary rule for `packages/optimizer/**` enforces this.
+
+### Implementation Notes and Decisions
+[ARCHITECTURE.md §8–§9](./ARCHITECTURE.md) holds the full design.
+- **Two-tier legality** (`HC-05`–`HC-07` attention):
+  - Every annealing, repair and backtracking move passes the index-based pre-screen and is then confirmed through the registry's `checkMove` for each arriving guest.
+  - `HC-05`/`HC-06` are covered by bookkeeping: the model holds only confirmed guests, and moves only permute tables.
+  - `HC-07` is covered by table-level invariants and Phase 3.
+  - `validatePlan` stays an independent postcondition.
+- **Incremental deltas in the optimizer** (`ADR-012`): the scoring accumulators live in `state.js`, not as validator `delta` methods, so the dependency direction stays intact. During search, `SP-05` uses the table-level proxy. Candidates are always compared with the authoritative `scorePlan`.
+- **`NO_SOLUTION_FOUND` diagnostics**: added `searchCompleted` (whether the backtracking explored the whole space) and a matching suggestion. The outcome stays `NO_SOLUTION_FOUND` per requirements §4 and `AC-03`; whether to report it as `INFEASIBLE` is raised as `OD-09`.
+- **Explanation gap**: `AC-14` is not fully met because the domain enum has no generic tag and `SeatAssignment` has no summary field. Raised as `OD-10`; the domain was not changed.
+
+### Calibration (`OD-01`)
+Budgets were kept at their defaults: `FULL` 3 × 150 000 iterations, `INCREMENTAL` 40 000, plateau 25 000, `maxRepairSteps` 2 000. The annealing schedule was calibrated on the sample wedding with temporary scripts, which were deleted afterwards.
+- **`FULL`**: 5 optimizer seeds per setting, default budget, mean final score:
+
+  | `initialAcceptance` / `finalTemperatureRatio` | Mean final score | Notes |
+  | :--- | ---: | :--- |
+  | `0.3` / `0.001` (initial default) | `63.029` | Min `56.531`: no improvement over construction. Restarts mostly stopped on the plateau rule after 25 000 iterations. |
+  | `0.1` / `0.001` | `73.419` | |
+  | `0.05` / `0.001` | `73.418` | |
+  | `0.02` / `0.001` | `73.267` | |
+  | `0.05` / `0.01` | `73.632` | |
+  | `0.01` / `0.01` | `73.227` | |
+  | **`0.1` / `0.01`** (chosen) | **`73.792`** | Range `73.475`–`74.198`. |
+  | `0.05` / `0.03` | `73.756` | |
+  | `0.03` / `0.01` | `73.401` | |
+  | `0.05` / `0.005` | `73.659` | |
+
+  The grid's wall-clock times are not used. They were taken earlier in development, and timings vary with machine state: two benchmark runs with identical `FULL` results gave medians of `420.9 ms` and `290.1 ms`.
+- **`INCREMENTAL` defect found and fixed**: with the first setting (`0.05` / `0.001`), annealing never improved the baseline (`bestImprovements` = 0). This happened even though improving single moves existed (18 from the `INCREMENTAL` start of one scenario). The cause: the hot start drifts away from the baseline, every drift costs `SP-05`, and the plateau rule stops the restart before it recovers.
+
+  The grid below uses the `AC-06` scenario, 5 seeds and ratio `0.001`. It shows the mean score gain and the mean share of still-confirmed baseline guests kept at their baseline table. "Strong" baselines are `FULL` plans; the "weak" baseline is a construction-only plan.
+
+  | `initialAcceptance` | Strong baseline | Weak baseline |
+  | :--- | :--- | :--- |
+  | `0.05` | `+0.000`, `100.00%` | `+0.000`, `100.00%` |
+  | `0.01` | `+0.000`, `100.00%` | `+1.639`, `83.75%` |
+  | `1e-3` | `+0.053`, `99.95%` | `+2.902`, `85.22%` |
+  | `1e-4` | `+0.149`, `99.70%` | `+2.846`, `87.54%` |
+  | **`1e-6`** (chosen) | `+0.236`, `99.75%` | `+3.059`, `88.05%` |
+  | `1e-9` | `+0.267`, `99.85%` | `+3.240`, `88.35%` |
+
+  Chosen: `1e-6`. A regression test now requires a construction-only baseline to improve (`bestImprovements > 0`, final > initial + 1).
+- **Construction trap search**: 6 000 random small instances were checked against an exact oracle. Eviction repair solved 60, chain repair 2 and backtracking 7. All 177 `NO_SOLUTION_FOUND` results were truly infeasible, and none hit the node budget. There were no false `INFEASIBLE` results. Two cases from this work became regression tests:
+  - an instance with a unique plan (found with search seed 173) that greedy and repair miss and backtracking finds. With `maxRepairSteps: 0` it ends as `NO_SOLUTION_FOUND` with `searchCompleted: false`.
+  - the `AC-03` odd conflict cycle over two tables, which ends as `NO_SOLUTION_FOUND` with `searchCompleted: true`.
+
+### Commands Executed & Real Results
+Environment: Node `v24.16.0`, Windows 11, Intel i5-1340P (16 logical CPUs, 15.6 GiB RAM).
+
+| Command | Exit code | Result |
+| :--- | :--- | :--- |
+| `npm test` (final) | `0` | **31 test files passed, 207 tests passed**: domain 8 / 39, validator 7 / 31, optimizer 16 / 137 |
+| `npm run test:optimizer` | `0` | **16 files, 137 tests passed** |
+| `npm run lint` (`eslint .`) | `0` | No errors, no warnings |
+| Property suite alone, 6 runs with fresh `fast-check` seeds (before the `INCREMENTAL` recalibration) | `0` | 7/7 every time |
+| Full suite after the recalibration, every run (3 in final verification) | `0` | Passed |
+| `npm run bench:optimizer`, run 1 (before the `INCREMENTAL` recalibration) | `0` | `FULL` median `420.9 ms` / p95 `496.9 ms`; `INCREMENTAL` median `23.6 ms` / p95 `41.3 ms` with **zero** score gain (the defect above); validator `checkFeasibility` `1.58 ms`, `validatePlan` `0.68 ms`, `scorePlan` `0.33 ms` |
+| `npm run bench:optimizer`, run 2 (final defaults) | `0` | Results below |
+
+**Benchmark run 2 (final)** used the sample wedding: 440 guests (400 confirmed), 48 tables, 69 families, 141 relationships.
+- **`FULL`**, 10 optimizer seeds (`20261218`, `1`–`9`), default budget:
+  - solver compute: median **`290.1 ms`**, p95 **`321.9 ms`** (min `285.4`, max `321.9`), against the `NFR-01` target of `<= 5 s` on Lambda;
+  - iterations per run: 424 461–450 000; accepted moves: 20 492–25 143;
+  - score: initial (construction) `56.53` → final median **`73.53`** (min `73.07`, max `74.20`);
+  - zero violations in every run.
+
+  For seed `20261218`:
+
+  | Phase | Time |
+  | :--- | ---: |
+  | Feasibility | `2.6 ms` |
+  | Construction | `21.7 ms` |
+  | Annealing | `285.0 ms` |
+  | Seat assignment | `2.7 ms` |
+  | Scoring | `3.7 ms` |
+  | Validation | `2.0 ms` |
+
+  | Component | Initial | Final |
+  | :--- | ---: | ---: |
+  | `SP-01` | `0.445` | `0.696` |
+  | `SP-02` | `0.487` | `0.815` |
+  | `SP-03` | `0.591` | `0.518` |
+  | `SP-04` | `0.983` | `0.999` |
+- **Other generated weddings** (generator seeds 1, 2, 3): all `SUCCEEDED` with zero violations:
+
+  | Generator seed | Time | Score |
+  | :--- | ---: | :--- |
+  | 1 | `271.5 ms` | `56.25` → `71.93` |
+  | 2 | `270.5 ms` | `56.15` → `72.58` |
+  | 3 | `277.7 ms` | `57.50` → `72.59` |
+- **`INCREMENTAL`, `AC-06` scenario**, 10 seeds, with each seed's `FULL` plan as the baseline (5 declines, one 4-member family confirmed, 7 locks):
+  - median **`29.7 ms`**, p95 **`40.0 ms`**, against the `NFR-02` target of `<= 1.5 s`;
+  - unaffected guests kept: 393–395 of 395 (**`>= 99.49%`**, `AC-06` needs `>= 90%`);
+  - churn `0`–`0.0051`; diff `+4 / −5`; locks unchanged;
+  - score gain `+0.02` to `+0.41`; zero violations; 26 067–40 000 iterations.
+- **Validator on the final plan** (median of 20): `checkFeasibility` `0.77 ms`, `validatePlan` `0.48 ms`, `scorePlan` `0.31 ms`.
+- **Memory**: peak process RSS `131.2 MiB` (the whole Node.js process); heap used sampled after runs at most `53.5 MiB`.
+- **Explanations**: 397–399 of 400 assignments carry at least one tag (`AC-14` asks for 400 of 400).
+
+These measurements are local and x64 only, not on the 1 769 MB arm64 Lambda; repeat them in M6. They supersede the M2/M3 notes that the optimizer targets were unmeasured.
+
+### Documentation Consistency Check
+- `PROJECT_CONTEXT.md`:
+  - status set to M4 completed and M5 next;
+  - the repository row corrected (M2 `f4f68b3` and M3 `32bd295` are committed; M4 is uncommitted);
+  - test counts, local performance, and the `test:optimizer`/`bench:optimizer` commands updated. The never-created `npm run bench` placeholder was removed.
+- `PROJECT_REQUIREMENTS.md`:
+  - `FR-08`, `FR-10` and `FR-13` are `In Progress`;
+  - `NFR-01`/`NFR-02` record local measurements, with Lambda still unverified;
+  - `NFR-03` verified for the optimizer;
+  - new §7.3 with optimizer-level `AC` results;
+  - `OD-01` calibrated; `OD-09` and `OD-10` added.
+
+  No requirement definitions, constraints, weights or priorities were changed.
+- `ARCHITECTURE.md`:
+  - §2.1 and `ADR-012` (incremental deltas in the optimizer);
+  - §3 optimizer tree;
+  - §8 rewritten to match the code (guarantees, budgets, Phase 1–4 algorithms, moves, legality, calibration, multi-start, scoring, measured performance, public API and result contract);
+  - §9 re-optimization steps and retention reasons;
+  - §13 test status and optimizer test files;
+  - §15 M4 `Completed`.
+- IDs, statuses, outcome names and numbers were cross-checked across the four documents, and relative links were verified.
+
+### Known Issues & Limitations
+- **`AC-14` (`P1`) not met**: 1–3 of 400 guests get no explanation tag, and there is no summary string. This needs the domain decision `OD-10`.
+- **Local measurements only**: `NFR-01`/`NFR-02` are not yet measured on Lambda arm64 (M6). Local timings varied about 45% between two runs with identical results.
+- **`SP-05` proxy**: during search, `SP-05` is table-level. With wheelchair-seat contention, the authoritative `SP-05` can be lower than the proxy (bounded at `>= 0.85 ×` the proxy). Final scores always come from `scorePlan`.
+- **Weak baselines**: from a weak (construction-only) baseline, `INCREMENTAL` with default weights moved about 12% of still-confirmed guests to gain score (88.05% kept on average). From optimized baselines, `>= 99.49%` were kept. A higher `SP-05` weight keeps more guests in place.
+- **Backtracking cost**: the fallback is budget-bounded but exponential in the worst case. Large, hard instances can end as `NO_SOLUTION_FOUND` with `searchCompleted: false`.
+- **Early plateau**: `INCREMENTAL` restarts often stop on the plateau rule before 40 000 iterations (26 067–40 000 measured).
+- **Safety timeout**: a `SAFETY_TIMEOUT` makes the run non-reproducible. It is reported (`deterministic: false` plus a warning) and never fired at the default budgets in the benchmark.
+- **3-way rotation**: the `P2` operator was not implemented.
+
+### Next Milestone
+**M5 — Persistence & Backend** (`packages/persistence`, `packages/backend`): repositories, batch writer, transactions, staged plans (persisting `planFields` and assignments), import, services, HTTP router and the Step Functions task handlers that call `optimizeSeating`/`reoptimizeSeating`. Not started.
+
+---
+
+## 2026-12-18 — M4 Follow-up: `OD-09` and `OD-10` Resolved
+
+### Summary
+Resolved the two decisions that M4 left open, before M4 is committed:
+- **`OD-09` (outcome semantics)**: the contract stays as it is. No behaviour change.
+- **`OD-10` (missing explanation tags)**: the domain has one new generic tag, `GENERAL_PLACEMENT`. The optimizer uses it when no specific tag applies, so every assigned guest now has at least one valid explanation tag.
+
+Feasibility, assignments, scores and existing tags are unchanged (measured, see below). M5, backend, AWS and frontend work was not started, and no Git commits were created.
+
+### Decision `OD-09` — Outcome Semantics
+- `INFEASIBLE` is reserved for infeasibility established by `F1`–`F8` before the search.
+- Search exhaustion returns `NO_SOLUTION_FOUND`. `diagnostics.searchCompleted` still says whether the bounded search was exhaustive.
+- Requirements §4, `AC-03` and the result API are unchanged. [solve.js](./packages/optimizer/src/solve.js) already behaved this way and was not modified.
+- The brute-force property test now also checks the contract itself: every `INFEASIBLE` result has an `F1`–`F8` blocker and no search, and every `NO_SOLUTION_FOUND` result passed the pre-checks and carries `searchCompleted`.
+- Recorded as `ADR-013`.
+
+### Decision `OD-10` — Generic Explanation Tag
+- **Size of the gap before the change**: 1–3 of 400 guests per `FULL` run on the sample wedding, as reported in M4. It was larger on other data: 7, 6 and 12 of 400 on generated weddings 1, 2 and 3. Two of the ten `INCREMENTAL` `AC-06` runs also left one guest without a tag.
+- **Domain change**: one added value, `EXPLANATION_TAG.GENERAL_PLACEMENT`. The seven existing values, the `SeatAssignment` shape and its `[]` default are unchanged, so existing data stays valid.
+- **Fallback**: `buildExplanations` adds the tag only when no specific tag applies, so it always stands alone. The text is constant: *"Seat meets all required seating rules; no more specific reason was identified."*
+- **Why this text**: it must be true for every guest who gets it. Some of them had a preference that was missed, or sit where they do because of a conflict. So the text does not say that no preference or relationship applies. `BEST_AVAILABLE_SEAT`, the name proposed in M4, was dropped because it would claim optimality.
+- **Not included**: the summary string that `AC-14` also requires. `OD-10` covers tags only, so `AC-14` is partly met, and the string stays open under `FR-13`.
+- `OPTIMIZER_VERSION` stays `0.1.0`: no earlier build was committed or released, so no stored plan has the old output.
+- Recorded as `ADR-014`.
+
+### Files Created / Modified
+- **Domain**:
+  - [enums.js](./packages/domain/src/enums.js) — the new tag.
+  - [seatAssignment.js](./packages/domain/src/models/seatAssignment.js) — JSDoc only.
+  - Tests: [enums.test.js](./packages/domain/test/enums.test.js), [models.test.js](./packages/domain/test/models.test.js), new [explanations.property.test.js](./packages/domain/test/property/explanations.property.test.js).
+- **Optimizer**:
+  - [explainer.js](./packages/optimizer/src/explainer.js) — the fallback.
+  - New tests: [helpers/explanations.js](./packages/optimizer/test/helpers/explanations.js) (oracle), [explanationCoverage.test.js](./packages/optimizer/test/unit/explanationCoverage.test.js).
+  - Updated tests: [explainer.test.js](./packages/optimizer/test/unit/explainer.test.js), [optimizeSeating.test.js](./packages/optimizer/test/unit/optimizeSeating.test.js), [reoptimizeSeating.test.js](./packages/optimizer/test/unit/reoptimizeSeating.test.js), [optimizer.property.test.js](./packages/optimizer/test/property/optimizer.property.test.js).
+  - [wedding400.bench.js](./packages/optimizer/test/benchmark/wedding400.bench.js) — prints tag coverage for every run.
+- **Authoritative docs**: all four. In the M4 entry above, only the nesting of two list items was corrected.
+- `packages/validator` was not modified. No dependencies were added.
+
+### Tests Added
+12 new tests: 4 in the domain (enum values, model default and copying, two `fast-check` properties) and 8 in the optimizer (1 explainer, 6 coverage, 1 property).
+- **Oracle**: it derives the specific tags from the raw snapshot and the returned plan, without the solver model. The end-to-end and property tests compare every assignment with it, so the specific tags are checked as well as the fallback.
+- **`FULL`**: the sample wedding and generated wedding 3, 400 of 400 guests each.
+- **`INCREMENTAL`**: the `AC-06` churn scenario, guests forced to change tables, and baselines whose stored explanations are `[]`.
+- **Difficult but feasible**: a plan that only backtracking finds, full tables with scarce `WARM` and wheelchair seats, and a property over random full tables with dense conflicts (150 runs).
+
+### Testing Issue Found and Fixed
+- **Symptom**: the new tests were first run against the old code, where they had to fail. Four properties failed, but only two tests were listed as failed; the errors appeared as unhandled rejections.
+- **Cause**: in `fast-check` 5, `fc.assert` always returns a promise. No property test in the repository awaited it.
+- **Impact**: earlier results stand. The runs of a synchronous property all execute before `fc.assert` returns, and an unhandled rejection makes Vitest exit with code `1` (confirmed with a deliberately failing property). The earlier green runs exited with `0`. Only the per-test listing was unreliable.
+- **Fix**: the property tests of the optimizer and the domain now await it. The 5 property tests in `packages/validator` (M3) have the same flaw and were left for a separate change.
+
+### Commands Executed & Real Results
+Environment: Node `v24.16.0`, Windows 11, Intel i5-1340P.
+
+| Command | Exit code | Result |
+| :--- | :--- | :--- |
+| `npm test` | `0` | **33 test files, 219 tests passed**: domain 9 / 43, validator 7 / 31, optimizer 17 / 145 |
+| `npm run lint` | `0` | No errors, no warnings |
+| `npx vitest run --project domain --project optimizer property` | `0` | 2 files, 10 property tests passed |
+| Optimizer property file, 40 runs with fresh random seeds | `0` | 8 of 8 passed every time |
+| `npm run bench:optimizer` | `0` | Results below |
+
+**Nothing else changed.** The complete results of 928 optimizer runs were saved before the change and compared afterwards, with a frozen clock and temporary scripts that are not kept in the repository. The runs cover `FULL`, `INCREMENTAL`, locks, full tables with dense conflicts, `NO_SOLUTION_FOUND`, `INFEASIBLE` and `INVALID_INPUT`.
+- All 23 361 assignments that already had tags kept exactly the same tags, order and text.
+- The other 2 538 assignments had `[]` and now have exactly the fallback. None is left without a tag.
+- Every other field is identical: outcomes, tables, seats, scores, diagnostics, diffs and search statistics.
+- Two separate processes gave byte-identical output, both before and after the change.
+
+**The tests catch the defects they target.** Eight deliberate defects were tried in a temporary copy, and all were caught. They include removing the fallback, adding it to every guest, inventing a preference, reporting an exhausted search as `INFEASIBLE`, and always setting `searchCompleted` to `true`. The same tests passed on the copy without a defect.
+
+**Benchmark** (default budgets, local machine, not Lambda):
+
+| Runs | Median / p95 | Scores | Tagged | Fallback per run |
+| :--- | :--- | :--- | :--- | :--- |
+| `FULL`, sample wedding, 10 seeds | `282.0 ms` / `315.8 ms` | Same as M4 for every seed | 400 of 400 | 1–3 |
+| `FULL`, generated weddings 1–3 | `271.8`–`274.6 ms` each | Same as M4 | 400 of 400 | 7, 6, 12 |
+| `INCREMENTAL`, `AC-06`, 10 seeds | `28.3 ms` / `43.2 ms` | Same as M4 for every seed | 399 of 399 | 0–1 |
+
+Every run had zero hard-constraint violations.
+
+### Documentation Consistency Check
+- `PROJECT_CONTEXT.md`: status, test counts, and both decisions under "Honest outcomes".
+- `PROJECT_REQUIREMENTS.md`: `OD-09` and `OD-10` marked as resolved; a note on `OD-09` below the §4 table; `FR-13` status; `AC-03` and `AC-14` results in §7.3. No requirement, acceptance criterion, constraint, weight or priority was changed.
+- `ARCHITECTURE.md`: folder tree, §4.1 (`EXPLANATION_TAG` was missing there), §4.3, §8.1, §8.3, §8.6, §8.9, §13, and new `ADR-013` and `ADR-014`.
+- IDs, outcome names, tag names and test counts were cross-checked across the four documents, and relative links were verified.
+
+### Known Issues & Limitations
+- **`AC-14` (`P1`) is only partly met**: the summary string does not exist yet (`FR-13`).
+- **The fallback is general by design**: it does not say which preference was missed or which conflict shaped the placement.
+- **Validator property tests (M3)** still do not await `fc.assert`. A failing property would fail `npm test`, but be listed as an unhandled error instead of a failed test.
+- The other M4 limitations above still apply.
+
+### Next Milestone
+**M5 — Persistence & Backend**. Not started.
+
+---
+
+## 2026-12-18 — M4 Finalization: `AC-14` Met, Property Tests and Validator Audited
+
+### Summary
+Closed the three quality issues that were open before M4 is committed:
+- **`AC-14`**: every assignment of a successful optimization now has a one-sentence summary next to its tags. `AC-14` is met at optimizer level. Storing the summary (M5) and showing it (M7) are pending.
+- **`fast-check` assertions**: all 18 `fc.assert` calls in the repository are awaited, and ESLint now rejects calls that are not.
+- **The five M3 validator tests**: the flaw was in the tests, not in the validator's rules. All `HC-01`..`HC-07`, `SP-01`..`SP-05` and `F1`–`F8` results matched independent oracles. The audit also found two small defects in how the domain sorts malformed assignments. Both are fixed.
+
+Assignments, scores, feasibility results and outcomes are unchanged (measured, see below). M5 was not started, and no Git commits were created.
+
+### `AC-14` — Explanation Summary
+- **Criterion**: "every optimizer-produced assignment has `>= 1` explanation tag and a summary string." The tags were complete since the M4 follow-up; the summary was missing.
+- **Contract**: each assignment of a `SUCCEEDED` result has the extra field `explanationSummary`, a sentence that is never empty. The public type is `ExplainedSeatAssignment` in [index.js](./packages/optimizer/src/index.js).
+- **Content**: every reason is written once, as a clause. A tag's `message` is its clause as a sentence. The summary is all clauses of the guest, in tag order, joined with `; `. So it cannot claim a reason that has no tag. The tag messages did not change.
+- **Fallback**: a guest with no specific reason has the `GENERAL_PLACEMENT` tag alone, and the summary equals its message: *"Seat meets all required seating rules; no more specific reason was identified."*
+- **Examples** from the sample wedding:
+  - *"Seated with 2 of 2 other Rao Family members; seated in the preferred WARM zone."*
+  - *"Requires warm seating; placed at WARM table Table 05; seated with 2 of 3 other Dhillon Family members; kept at the same table and seat as the previous plan."*
+- **Unchanged**: the domain's `SeatAssignment` and `createSeatAssignment`. Only the selected plan is explained, after the search, so the summary cannot influence it. `OPTIMIZER_VERSION` stays `0.1.0`, because no earlier build was committed or released.
+- Recorded as `ADR-015`.
+
+### `fast-check` 5 Assertions
+In `fast-check` 5, `fc.assert` returns a promise, even for synchronous properties. Every file of the repository was searched for it; all calls are in four test files.
+
+| Package | Calls at the start | Not awaited | Calls now | Not awaited now |
+| :--- | :--- | :--- | :--- | :--- |
+| `domain` | 2 | 0 | 2 | 0 |
+| `validator` | 5 | **5** | 8 | 0 |
+| `optimizer` | 8 | 0 | 8 | 0 |
+| **Total** | **15** | **5** | **18** | **0** |
+
+- The calls in `domain` and `optimizer` had been corrected in the M4 follow-up. No helper returns an assertion promise.
+- No property was removed or weakened, and no run count was reduced.
+- **New guard**: [eslint.config.js](./eslint.config.js) rejects `fc.assert`, `fc.sample` and `fc.statistics` without `await`, and any import of `fast-check` other than `import * as fc`. On the original M3 file it reports exactly the five calls.
+- **A failing property fails the test command**: a temporary failing property in each package made `npm test` exit with `1` and listed all three tests as failed (243 others passed). The same property without `await` was listed as passed, with one unhandled error, and ESLint rejected it. The temporary files were removed.
+
+### Validator Audit: the Five Property Tests
+**Cause**: none of the five tests in [validator.property.test.js](./packages/validator/test/property/validator.property.test.js) awaited `fc.assert`. Each test ended before its result was read, so it was listed as passed whatever the property found. To reproduce this, one defect per test was injected into the validator (in memory only).
+
+| # | Expected invariant | Injected defect | Original tests | Tests now |
+| :--- | :--- | :--- | :--- | :--- |
+| 1 | A valid plan has no violations, and the same result in any input order. | `HC-07` rejects the last seat of a table | 5 of 5 "passed", 2 unhandled errors | 1 and 2 fail |
+| 2 | Breaking one rule is reported with the code of that rule. | `HC-04` accepts `NEUTRAL` tables | 5 of 5 "passed", 1 unhandled error | 2 fails |
+| 3 | The total is in `0..100`; every component is in `0..1` or `null`. | `SP-04` is not capped at 1 | 5 of 5 "passed", 1 unhandled error | 3 fails |
+| 4 | Without conflicts, `F1`–`F5` accept exactly the instances that brute force can seat. | `F5` ignores the wheelchair overflow | 5 of 5 "passed"; in one of two runs no error at all and exit code `0` | The new exhaustive test fails |
+| 5 | `INFEASIBLE` is never reported when brute force finds a plan. | The clique search accepts guests who do not all conflict | 5 of 5 "passed", 1 unhandled error | 5 fails |
+
+- **All five are problems of the test harness.** With the `await` added and no defect injected, all five properties hold, so the validator's rules needed no correction.
+- **A second weakness: two tests could hardly fail.**
+  - Test 4 uses 250 random instances. An ignored `F5` shows in only 46% of such runs, `F2` in 85%, `F4` in 97% and `F1` in 99.9%.
+  - Test 3 never scored a friend link (`SP-02`), and its baseline was always the plan itself (`SP-05`).
+- **Fixes**:
+  - All five tests await their assertion. Names, assertions and run counts are the same.
+  - Test 3 now also generates friend links and baselines that differ from the plan. It fails if any component was only ever `null`, 0 or 1.
+  - A new test compares `F1`–`F5` with brute force on all 23 940 conflict-free instances of at most 2 tables with up to 3 seats and at most 5 guests (about 0.3 s). This confirms the exactness claim of [ARCHITECTURE.md §7.1](./ARCHITECTURE.md#71-checkfeasibility--sound-necessary-conditions).
+  - **Regression tests**: the five properties also run on 17 deliberately broken validators, and each of them must be rejected with a failed assertion.
+  - Two new properties compare arbitrary plans and arbitrary locks with independent oracles ([oracles.js](./packages/validator/test/helpers/oracles.js)), written from the definitions in the requirements. They found no error in the rules.
+- **Larger checks with temporary scripts**:
+  - 960 000 random cases (4 seeds) against the oracles: no wrong violation, score, feasibility result, lock decision or adjustment. Only the second defect below showed up.
+  - 62 single-rule defects, injected one at a time: the original tests noticed 41 of them (2 only as unhandled errors), the new tests notice all 62. Before, the package had no direct test of the lock audit (`auditLockedAssignments`), and several parts of `HC-07` were unprotected.
+
+### Defects Found and Fixed
+Both are in [canonicalize.js](./packages/domain/src/canonicalize.js), which the validator and the optimizer use to sort assignments. Valid plans were never affected. `packages/validator/src` was not modified, so no constraint and no feasibility check is weaker.
+1. **A `null` entry crashed the sort** (`TypeError`). In the plan, `validatePlan` reported such an entry correctly as `HC-07 UNKNOWN_REFERENCE`. In a baseline, it crashed `validatePlan`, `scorePlan`, `optimizeSeating` and `reoptimizeSeating`; in the plan, it crashed `validateAdjustment`. Now it is reported in a plan and ignored in a baseline, like any other entry without IDs.
+2. **Input order showed for malformed duplicates** (`NFR-03`). If a plan contained a guest twice at the same table, with different invalid seat numbers (such as `0` and `null`) or wrong slot types, the order and texts of the violations depended on the input order. With different locks, so did the `assignments` that `validateAdjustment` returns. Validity, violation counts and scores were not affected. A last sort key now fixes the order.
+
+### Files Created / Modified
+- **Domain**: [canonicalize.js](./packages/domain/src/canonicalize.js); tests [canonicalize.test.js](./packages/domain/test/canonicalize.test.js), [explanations.property.test.js](./packages/domain/test/property/explanations.property.test.js).
+- **Validator** (tests only):
+  - New: [oracles.js](./packages/validator/test/helpers/oracles.js), [arbitraryPlans.property.test.js](./packages/validator/test/property/arbitraryPlans.property.test.js).
+  - Updated: [validator.property.test.js](./packages/validator/test/property/validator.property.test.js), [constraints.test.js](./packages/validator/test/unit/constraints.test.js), [validateAdjustment.test.js](./packages/validator/test/unit/validateAdjustment.test.js), [validatePlan.test.js](./packages/validator/test/unit/validatePlan.test.js).
+- **Optimizer**:
+  - Source: [explainer.js](./packages/optimizer/src/explainer.js), [solve.js](./packages/optimizer/src/solve.js), [index.js](./packages/optimizer/src/index.js) (JSDoc contract).
+  - Tests: [helpers/explanations.js](./packages/optimizer/test/helpers/explanations.js) (the oracle now checks every text), [explainer.test.js](./packages/optimizer/test/unit/explainer.test.js), [explanationCoverage.test.js](./packages/optimizer/test/unit/explanationCoverage.test.js).
+  - [wedding400.bench.js](./packages/optimizer/test/benchmark/wedding400.bench.js) — counts assignments without a summary.
+- **Tooling**: [eslint.config.js](./eslint.config.js).
+- **Authoritative docs**: all four. No dependencies were added.
+
+### Tests Added
+29 new tests: 1 in the domain, 23 in the validator (17 broken validators, 1 exhaustive, 2 properties, 3 unit tests) and 5 in the optimizer. No test was removed.
+- The optimizer's end-to-end, coverage and property tests compare every tag, message and summary word for word with an oracle that uses only the snapshot and the returned plan.
+- They cover `FULL` and `INCREMENTAL`, the sample wedding, generated weddings 1–3 before and after RSVP changes, a plan that only backtracking finds, and full tables with scarce `WARM` and wheelchair seats.
+
+### Commands Executed & Real Results
+Environment: Node `v24.16.0`, Windows 11, Intel i5-1340P.
+
+| Command | Exit code | Result |
+| :--- | :--- | :--- |
+| `npm test`, before any change | `0` | 33 test files, 219 tests passed |
+| `npm test`, final (module cache cleared first) | `0` | **34 test files, 248 tests passed**: domain 9 / 44, validator 8 / 54, optimizer 17 / 150 |
+| `npm run test:domain`, `test:validator`, `test:optimizer` | `0` | The same counts per package |
+| `npm run lint` | `0` | No errors, no warnings |
+| `npx vitest run property` | `0` | 4 files, 35 tests passed (domain 2, validator 25, optimizer 8) |
+| Property tests, repeated with fresh random seeds | `0` | Passed every time: domain 40 runs, validator 60, optimizer 40 |
+| `npm run bench:optimizer` | `0` | Results below |
+
+**Nothing else changed.** 928 complete optimizer results saved before this task were compared with the new ones (frozen clock, temporary scripts). They cover `FULL`, `INCREMENTAL`, locks, full tables with dense conflicts, `NO_SOLUTION_FOUND`, `INFEASIBLE` and `INVALID_INPUT`.
+- The new field is the only difference. All 25 899 assignments have a summary that matches their tags. The longest has 256 characters.
+- Two separate processes gave byte-identical output.
+- 16 deliberate defects in the summary (missing, only the first reason, wrong order, wrong guest, wrong counts, a claimed best seat, …) were all caught by the tests.
+
+**Benchmark** (default budgets, local machine, not Lambda). Iterations, accepted moves, scores, kept guests and diffs are identical in all 23 runs. Times vary from run to run on this laptop.
+
+| | M4 | M4 follow-up | Now |
+| :--- | :--- | :--- | :--- |
+| `FULL`, 10 seeds: final score | median `73.53` (`73.07`–`74.20`) | Same for every seed | Same for every seed |
+| `FULL`, generated weddings 1–3: final score | `71.93`, `72.58`, `72.59` | Same | Same |
+| `INCREMENTAL`, `AC-06`, 10 seeds: final score | `81.64`–`82.65` | Same for every seed | Same for every seed |
+| `FULL` compute, median / p95 | `290.1` / `321.9 ms` | `282.0` / `315.8 ms` | `276.2` / `314.9 ms` |
+| `INCREMENTAL` compute, median / p95 | `29.7` / `40.0 ms` | `28.3` / `43.2 ms` | `28.8` / `38.7 ms` |
+| Unaffected guests kept (`AC-06`) | `>= 99.49%` | `>= 99.49%` | `>= 99.49%` |
+| Hard-constraint violations | 0 | 0 | 0 |
+| Assignments without a tag / a summary | 1–3 per `FULL` run / all | 0 / all | **0 / 0** |
+
+Peak process RSS was `135.2 MiB` (M4: `131.2 MiB`).
+
+### Documentation Consistency Check
+- `PROJECT_CONTEXT.md`: status, repository state, test counts, and the lint guard under quality tooling.
+- `PROJECT_REQUIREMENTS.md`: status of `FR-13`, the `AC-14` result in §7.3, notes on `NFR-03` and `OD-10`. No requirement, acceptance criterion, constraint, weight or priority was changed.
+- `ARCHITECTURE.md`: folder tree; §4.3 and §5.5 (what M5 must store); §7.1 (`F1`–`F5` exactness confirmed); §7.2 (malformed entries); §7.3 (outdated explanations); §8.6 and §8.9 (summary contract); §13; new `ADR-015`.
+- IDs, field names, test counts and benchmark numbers were cross-checked across the four documents, and relative links were verified.
+
+### Known Issues & Limitations
+- **`FR-13` is still in progress**: the explanations UI (M7) does not exist. M5 must copy `explanationSummary` when it stores a plan, because `createSeatAssignment` drops it.
+- **Outdated explanations after a manual adjustment** (noticed in this task, present since M3): `validateAdjustment` returns the old tags and texts. They can be wrong for the guests who moved, and for their family and friends at those tables. The service that stores an adjustment (`FR-11`) must clear or rebuild them.
+- **Long summaries**: a guest with many reasons gets a long sentence (up to 247 characters on the sample wedding).
+- **The fallback is general by design**: it does not say which preference was missed or which conflict shaped the placement.
+- The other M4 limitations above still apply, including local timings only (Lambda in M6).
+
+### Next Milestone
+**M5 — Persistence & Backend**. Not started.

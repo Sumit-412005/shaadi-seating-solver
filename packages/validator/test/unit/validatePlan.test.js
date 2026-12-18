@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   HARD_CONSTRAINT_ID,
+  OPTIMIZATION_MODE,
   RELATION_TYPE,
   TABLE_ZONE,
   VIOLATION_CODE,
 } from '@shaadi/domain';
-import { validatePlan } from '../../src/index.js';
+import { checkFeasibility, scorePlan, validatePlan } from '../../src/index.js';
 import {
   makeTestAssignment,
   makeTestEvent,
@@ -98,5 +99,30 @@ describe('validatePlan', () => {
     ]);
     expect(res.scoreBreakdown).toBeDefined();
     expect(typeof res.scoreBreakdown.total).toBe('number');
+  });
+
+  it('ignores a null entry in the baseline instead of crashing, like every other malformed entry', () => {
+    const e = makeTestEvent(3);
+    const table = makeTestTable(e.id, 1, { capacity: 4 });
+    const guests = [makeTestGuest(e.id, 1), makeTestGuest(e.id, 2)];
+    const snapshot = { event: e, families: [], tables: [table], guests, relationships: [] };
+    const seat = (guest, seatNumber) => makeTestAssignment({ eventId: e.id, guestId: guest.id, table, seatNumber, isLocked: true });
+    const assignments = [seat(guests[0], 1), seat(guests[1], 2)];
+    const baseline = [seat(guests[0], 1), seat(guests[1], 3)];
+
+    const plan = { snapshot, assignments, mode: OPTIMIZATION_MODE.INCREMENTAL };
+    const expectedPlan = validatePlan({ ...plan, baselineAssignments: baseline });
+    const expectedFeasibility = checkFeasibility({ snapshot, baselineAssignments: baseline });
+    expect(expectedPlan.scoreBreakdown.components['SP-05']).toBeCloseTo(0.925, 12);
+    expect(expectedFeasibility.stats.lockedCount).toBe(2);
+
+    for (const hole of [null, undefined, {}]) {
+      const baselineAssignments = [hole, ...baseline];
+      expect(validatePlan({ ...plan, baselineAssignments })).toEqual(expectedPlan);
+      expect(validatePlan({ ...plan, snapshot: { ...snapshot, baselineAssignments } })).toEqual(expectedPlan);
+      expect(scorePlan({ ...plan, baselineAssignments })).toEqual(expectedPlan.scoreBreakdown);
+      expect(checkFeasibility({ snapshot, baselineAssignments })).toEqual(expectedFeasibility);
+      expect(checkFeasibility({ snapshot: { ...snapshot, baselineAssignments } })).toEqual(expectedFeasibility);
+    }
   });
 });

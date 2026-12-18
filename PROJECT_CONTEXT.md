@@ -7,7 +7,7 @@
 > - [ARCHITECTURE.md](./ARCHITECTURE.md) — Modules, folder structure, models, DynamoDB design, APIs, algorithms, AWS architecture, testing & debugging strategy, ADRs, milestones
 > - [DEVELOPMENT_LOG.md](./DEVELOPMENT_LOG.md) — Chronological engineering log of verified work, commands, tests and next steps
 >
-> **Last reviewed**: 2026-12-18 (M3 — Constraint Validator).
+> **Last reviewed**: 2026-12-18 (M4 finalization — `AC-14` met at optimizer level, property tests and validator audited).
 
 ---
 
@@ -108,14 +108,14 @@ Priorities are defined in [PROJECT_REQUIREMENTS.md §9](./PROJECT_REQUIREMENTS.m
 | **Auth** | Amazon Cognito User Pool | |
 | **Observability** | Amazon CloudWatch Logs, Step Functions execution history | |
 | **IaC** | AWS SAM (`template.yaml` + ASL definition) | |
-| **Quality tooling** | ESLint flat config (`eslint.config.js`), Vitest (`vitest.config.js`), `fast-check`; planned for M5+: `aws-sdk-client-mock`, React Testing Library, Playwright, optional DynamoDB Local | `eslint`, `@eslint/js`, `globals`, `vitest`, `fast-check` installed (M2–M3); M5+ test libraries not installed yet. |
+| **Quality tooling** | ESLint flat config (`eslint.config.js`), Vitest (`vitest.config.js`), `fast-check`; planned for M5+: `aws-sdk-client-mock`, React Testing Library, Playwright, optional DynamoDB Local | `eslint`, `@eslint/js`, `globals`, `vitest`, `fast-check` installed (M2–M3; M4 added no dependencies); M5+ test libraries not installed yet. ESLint also rejects `fast-check` assertions that are not awaited. |
 
 ### Architectural Principles
 - **Seven modules** with enforced boundaries: `packages/domain`, `packages/validator`, `packages/optimizer`, `packages/persistence`, `packages/backend`, `apps/web`, `infra/`.
 - **Framework- and cloud-free core**: `domain`, `validator` and `optimizer` have no React, DOM or AWS dependencies and are deterministic under iteration budgets.
 - **Hard constraints are inviolable**: soft preferences never override `HC-01`..`HC-07`; plans are validated by the optimizer, re-verified after staging, and re-validated on activation.
 - **Small workflow payloads**: Step Functions carries IDs and outcome codes only; data lives in DynamoDB.
-- **Honest outcomes**: proven infeasibility, invalid input, search-budget exhaustion and valid-but-heuristic results are always distinguished.
+- **Honest outcomes**: proven infeasibility, invalid input, search-budget exhaustion and valid-but-heuristic results are always distinguished. A search that finds no plan is reported as `NO_SOLUTION_FOUND`, never as `INFEASIBLE` (`OD-09`), and a seat explanation never invents a reason (`OD-10`).
 
 ---
 
@@ -123,13 +123,14 @@ Priorities are defined in [PROJECT_REQUIREMENTS.md §9](./PROJECT_REQUIREMENTS.m
 
 | Aspect | Status |
 | :--- | :--- |
-| **Current milestone** | **M3 — Constraint validator: completed** (2026-12-18). |
-| **Next milestone** | **M4 — Seating optimizer** (`packages/optimizer`; see [ARCHITECTURE.md §15](./ARCHITECTURE.md#15-development-milestones)). |
-| **Repository** | Git initialized (`main`); baseline `bc334c5` and Task 2 review `949d639` committed. M2 and M3 changes are uncommitted pending user review. No hosted remote yet (`OD-06`). |
-| **Application source code** | `packages/domain` (M2) and `packages/validator` (`F1`–`F8` feasibility, `HC-01`..`HC-07` registry, `SP-01`..`SP-05` scoring + normalization, lock audit, `validatePlan`, `validateAdjustment`) implemented. Placeholder scaffolds exist for `optimizer`, `persistence`, `backend`, `apps/web`, `infra/`, `e2e/`. |
-| **Dependencies installed** | Root `devDependencies`: `eslint` `^10`, `@eslint/js`, `globals`, `vitest` `^5`, `fast-check` `^5`. Zero runtime dependencies in `packages/domain`; `packages/validator` depends only on `@shaadi/domain`. |
+| **Current milestone** | **M4 — Seating optimizer: completed** (2026-12-18). This includes the follow-up that resolved `OD-09` (outcome semantics) and `OD-10` (missing explanation tags), and the finalization that met `AC-14` at optimizer level and audited the property tests and the M3 validator. |
+| **Next milestone** | **M5 — Persistence & backend** (`packages/persistence`, `packages/backend`; see [ARCHITECTURE.md §15](./ARCHITECTURE.md#15-development-milestones)). Not started. |
+| **Repository** | Git initialized (`main`); baseline `bc334c5`, Task 2 review `949d639`, M2 `f4f68b3` and M3 `32bd295` committed. M4, its follow-up and its finalization are uncommitted pending user review. No hosted remote yet (`OD-06`). |
+| **Application source code** | `packages/domain` (M2), `packages/validator` (M3: `F1`–`F8` feasibility, `HC-01`..`HC-07` registry, `SP-01`..`SP-05` scoring + normalization, lock audit, `validatePlan`, `validateAdjustment`) and `packages/optimizer` (M4: `optimizeSeating`, `reoptimizeSeating` — seeded PRNG, constructive + repair + bounded backtracking, simulated annealing with relocate/swap/family-block moves and incremental scoring, multi-start, seat assignment, explanations (at least one tag and a one-sentence summary for every guest), `PlanDiff`, `INCREMENTAL` re-optimization) implemented. Placeholder scaffolds exist for `persistence`, `backend`, `apps/web`, `infra/`, `e2e/`. |
+| **Dependencies installed** | Root `devDependencies`: `eslint` `^10`, `@eslint/js`, `globals`, `vitest` `^5`, `fast-check` `^5`. Zero runtime dependencies in `packages/domain`; `packages/validator` depends only on `@shaadi/domain`; `packages/optimizer` depends only on `@shaadi/domain` and `@shaadi/validator`. |
 | **AWS resources / deployment** | None. |
-| **Tests executed** | `packages/domain` (`8` files, `39` tests) and `packages/validator` (`7` files, `31` tests incl. `fast-check` property & brute-force oracle tests) all passing (`15` files, `70` tests total); `eslint .` passing with zero errors; 400-guest validator timings measured (`validatePlan` median `1.085 ms`). Optimizer performance targets remain unmeasured until M4. |
+| **Tests executed** | `34` files, `248` tests, all passing: `packages/domain` (`9` files, `44` tests), `packages/validator` (`8` files, `54` tests) and `packages/optimizer` (`17` files, `150` tests). They include `fast-check` properties, independent oracles (brute-force feasibility, `HC-01`..`HC-07`, explanations) and a cross-process determinism check. `eslint .` passes with zero errors. |
+| **Measured performance (local)** | 400-guest sample wedding on a laptop (Node `v24.16.0`, Intel i5-1340P), not yet on Lambda: `FULL` solver compute median `290.1 ms` / p95 `321.9 ms` over 10 seeds (`NFR-01` target `<= 5 s`); `INCREMENTAL` `AC-06` re-optimization median `29.7 ms` / p95 `40.0 ms` (`NFR-02` target `<= 1.5 s`); zero hard-constraint violations in every run. These are the M4 values; the benchmark was repeated after the follow-up and the finalization, with identical scores and similar times. Repeat on the deployed Lambda in M6. Details in [DEVELOPMENT_LOG.md](./DEVELOPMENT_LOG.md). |
 
 ---
 
@@ -147,10 +148,11 @@ npm install                          # install workspace devDependencies
 npm test                             # run Vitest unit + property tests across configured workspace projects
 npm run test:domain                  # run packages/domain tests only
 npm run test:validator               # run packages/validator tests only
+npm run test:optimizer               # run packages/optimizer tests only
 npm run measure:validator            # measure 400-guest validator/scorer timings
+npm run bench:optimizer              # 400-guest optimizer benchmark (FULL + INCREMENTAL, real timings)
 npm run lint                         # ESLint incl. module-boundary rules
 npm run check                        # lint + tests
-npm run bench                        # 400-guest optimizer benchmark (planned M4+)
 npm run dev --workspace=apps/web     # Vite dev server (planned M7+)
 sam validate --lint; sam build; sam deploy --guided   # backend stack (planned M6+)
 ```

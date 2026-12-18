@@ -5,6 +5,7 @@ import {
   DOMAIN_LIMITS,
   ENUM_VALUE_SETS,
   EVENT_STATUS,
+  EXPLANATION_TAG,
   FRIEND_PRIORITY,
   HARD_CONSTRAINT_ID,
   ID_PREFIX,
@@ -53,6 +54,22 @@ describe('domain enums and constants', () => {
       'HC-07',
     ]);
     expect(Object.values(SOFT_PREFERENCE_ID)).toEqual(['SP-01', 'SP-02', 'SP-03', 'SP-04', 'SP-05']);
+  });
+
+  it('keeps every established explanation tag and adds one generic fallback (FR-13, ADR-014)', () => {
+    const established = [
+      'WARM_ZONE_REQUIRED',
+      'WHEELCHAIR_SEAT_ASSIGNED',
+      'FAMILY_COHESION',
+      'FRIEND_GROUP',
+      'PREFERRED_ZONE_MATCH',
+      'LOCKED_BY_PLANNER',
+      'PRESERVED_FROM_PREVIOUS_PLAN',
+    ];
+    expect(Object.values(EXPLANATION_TAG)).toEqual([...established, 'GENERAL_PLACEMENT']);
+    // Plans store the string value, so no key may ever map to a different one.
+    for (const [key, value] of Object.entries(EXPLANATION_TAG)) expect(value).toBe(key);
+    expect(Object.isFrozen(EXPLANATION_TAG)).toBe(true);
   });
 
   it('defines FULL and INCREMENTAL default weights summing to 100', () => {

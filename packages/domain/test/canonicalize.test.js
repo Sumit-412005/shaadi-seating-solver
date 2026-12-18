@@ -90,5 +90,27 @@ describe('canonicalization and deterministic sorting', () => {
 
     expect(canonicalizeAssignments([a1, a2]).map((a) => a.guestId)).toEqual([g1, g2]);
     expect(sortAssignmentsBySeat([a2, a1]).map((a) => a.tableId)).toEqual([tA, tB]);
+
+    // A null entry must not crash the sort. It stays visible as an entry without IDs, so that the
+    // validator can report it; it is not dropped silently.
+    for (const hole of [null, undefined]) {
+      expect(canonicalizeAssignments([a1, hole])).toEqual([{ explanations: [] }, a1]);
+      expect(sortAssignmentsBySeat([a1, hole])).toEqual([{ explanations: [] }, a1]);
+    }
+  });
+
+  it('gives one order to malformed duplicates of an assignment, whatever the input order', () => {
+    const base = { planId: 'p', eventId: 'e', guestId: 'g', tableId: 't', isLocked: false, explanations: [] };
+    const seats = [0, null, undefined].flatMap((seatNumber) => [SLOT_TYPE.STANDARD, SLOT_TYPE.WHEELCHAIR].map((slotType) => ({ ...base, seatNumber, slotType })));
+    const duplicates = [...seats, { ...seats[0], isLocked: true }];
+    for (const sort of [canonicalizeAssignments, sortAssignmentsBySeat]) {
+      const expected = sort(duplicates);
+      expect(expected).toHaveLength(duplicates.length);
+      for (let i = 0; i < duplicates.length; i++) {
+        const rotated = [...duplicates.slice(i), ...duplicates.slice(0, i)];
+        expect(sort(rotated)).toStrictEqual(expected);
+        expect(sort(rotated.reverse())).toStrictEqual(expected);
+      }
+    }
   });
 });

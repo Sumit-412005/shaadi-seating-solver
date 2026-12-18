@@ -5,6 +5,18 @@ const REACT_AND_VITE_IMPORTS = ['react', 'react-dom', 'react/*', 'react-dom/*', 
 const AWS_SDK_IMPORTS = ['@aws-sdk/*'];
 const AMPLIFY_ALL_IMPORTS = ['aws-amplify', 'aws-amplify/*'];
 
+/** fast-check 5 returns promises, also for synchronous properties. Un-awaited, a test passes whatever its property finds. */
+const AWAIT_FAST_CHECK = [
+  {
+    selector: ':not(AwaitExpression) > CallExpression[callee.object.name="fc"][callee.property.name=/^(assert|sample|statistics)$/]',
+    message: 'fast-check 5 returns a promise, also for synchronous properties: write `await fc.assert(...)` in an async test.',
+  },
+  {
+    selector: 'ImportDeclaration[source.value="fast-check"] > :not(Literal, ImportNamespaceSpecifier[local.name="fc"])',
+    message: "Write `import * as fc from 'fast-check'`, so that the rule above finds every un-awaited `fc.assert`.",
+  },
+];
+
 export default [
   {
     ignores: ['node_modules/**', 'coverage/**', 'dist/**', '.aws-sam/**'],
@@ -25,6 +37,7 @@ export default [
       eqeqeq: ['error', 'always'],
       'no-var': 'error',
       'prefer-const': 'error',
+      'no-restricted-syntax': ['error', ...AWAIT_FAST_CHECK],
     },
   },
   {

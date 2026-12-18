@@ -40,7 +40,18 @@ export function canonicalizeRelationship(rel) {
 }
 
 /**
+ * Last sort key, for entries with the same guest, table and seat. Only malformed plans contain such
+ * entries, but input order must not show in their validation result either (`NFR-03`).
+ * @param {import('./models/seatAssignment.js').SeatAssignment} assignment
+ * @returns {string}
+ */
+function duplicateKey({ seatNumber, slotType, isLocked }) {
+  return `${typeof seatNumber} ${seatNumber} ${slotType} ${isLocked}`;
+}
+
+/**
  * Return a new array of shallow-cloned assignments sorted deterministically by guestId, tableId, seatNumber.
+ * A null entry becomes an entry without IDs: malformed input is reported by the validator, not dropped here.
  * @param {Array<import('./models/seatAssignment.js').SeatAssignment>} assignments
  * @returns {Array<import('./models/seatAssignment.js').SeatAssignment>}
  */
@@ -48,14 +59,16 @@ export function canonicalizeAssignments(assignments = []) {
   return assignments
     .map((item) => ({
       ...item,
-      explanations: Array.isArray(item.explanations) ? item.explanations.map((e) => ({ ...e })) : [],
+      explanations: Array.isArray(item?.explanations) ? item.explanations.map((e) => ({ ...e })) : [],
     }))
     .sort((a, b) => {
       const byGuest = compareIds(a.guestId ?? '', b.guestId ?? '');
       if (byGuest !== 0) return byGuest;
       const byTable = compareIds(a.tableId ?? '', b.tableId ?? '');
       if (byTable !== 0) return byTable;
-      return (a.seatNumber ?? 0) - (b.seatNumber ?? 0);
+      const bySeat = (a.seatNumber ?? 0) - (b.seatNumber ?? 0);
+      if (bySeat !== 0) return bySeat;
+      return compareIds(duplicateKey(a), duplicateKey(b));
     });
 }
 
@@ -68,14 +81,16 @@ export function sortAssignmentsBySeat(assignments = []) {
   return assignments
     .map((item) => ({
       ...item,
-      explanations: Array.isArray(item.explanations) ? item.explanations.map((e) => ({ ...e })) : [],
+      explanations: Array.isArray(item?.explanations) ? item.explanations.map((e) => ({ ...e })) : [],
     }))
     .sort((a, b) => {
       const byTable = compareIds(a.tableId ?? '', b.tableId ?? '');
       if (byTable !== 0) return byTable;
       const bySeat = (a.seatNumber ?? 0) - (b.seatNumber ?? 0);
       if (bySeat !== 0) return bySeat;
-      return compareIds(a.guestId ?? '', b.guestId ?? '');
+      const byGuest = compareIds(a.guestId ?? '', b.guestId ?? '');
+      if (byGuest !== 0) return byGuest;
+      return compareIds(duplicateKey(a), duplicateKey(b));
     });
 }
 

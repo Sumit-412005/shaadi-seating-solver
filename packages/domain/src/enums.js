@@ -217,7 +217,11 @@ export const FEASIBILITY_WARNING_CODE = deepFreeze({
   NO_CONFIRMED_GUESTS: 'NO_CONFIRMED_GUESTS',
 });
 
-/** @enum {string} */
+/**
+ * Reasons shown for a seat assignment (`FR-13`). `GENERAL_PLACEMENT` is the generic fallback: it is
+ * used alone, only when no specific tag applies, and names no reason (`ADR-014`).
+ * @enum {string}
+ */
 export const EXPLANATION_TAG = deepFreeze({
   WARM_ZONE_REQUIRED: 'WARM_ZONE_REQUIRED',
   WHEELCHAIR_SEAT_ASSIGNED: 'WHEELCHAIR_SEAT_ASSIGNED',
@@ -226,6 +230,7 @@ export const EXPLANATION_TAG = deepFreeze({
   PREFERRED_ZONE_MATCH: 'PREFERRED_ZONE_MATCH',
   LOCKED_BY_PLANNER: 'LOCKED_BY_PLANNER',
   PRESERVED_FROM_PREVIOUS_PLAN: 'PRESERVED_FROM_PREVIOUS_PLAN',
+  GENERAL_PLACEMENT: 'GENERAL_PLACEMENT',
 });
 
 /** @enum {string} */

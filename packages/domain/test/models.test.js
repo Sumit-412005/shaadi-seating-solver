@@ -3,6 +3,7 @@ import {
   AuthorizationError,
   ConflictError,
   EVENT_STATUS,
+  EXPLANATION_TAG,
   FAMILY_SIDE,
   FRIEND_PRIORITY,
   HISTORY_ACTION,
@@ -139,6 +140,25 @@ describe('domain model factories and errors', () => {
       summary: 'Generated plan #1',
     });
     expect(isValidEntityId(hist.id, ID_PREFIX.HISTORY)).toBe(true);
+  });
+
+  it('keeps [] as the default for explanations and copies a given list, including the generic fallback', () => {
+    const base = {
+      planId: generateId(ID_PREFIX.PLAN),
+      eventId: generateId(ID_PREFIX.EVENT),
+      guestId: generateId(ID_PREFIX.GUEST),
+      tableId: generateId(ID_PREFIX.TABLE),
+      seatNumber: 1,
+    };
+    // Plans stored before the fallback existed, and hand-made assignments, may have no explanation.
+    expect(createSeatAssignment(base).explanations).toEqual([]);
+    expect(createSeatAssignment({ ...base, explanations: [] }).explanations).toEqual([]);
+
+    const given = [{ code: EXPLANATION_TAG.GENERAL_PLACEMENT, message: 'Any message.' }];
+    const assignment = createSeatAssignment({ ...base, explanations: given });
+    expect(assignment.explanations).toEqual([{ code: 'GENERAL_PLACEMENT', message: 'Any message.' }]);
+    given.push({ code: EXPLANATION_TAG.FRIEND_GROUP, message: 'Added later.' });
+    expect(assignment.explanations).toHaveLength(1);
   });
 
   it('sets HTTP status codes and codes on domain error classes', () => {

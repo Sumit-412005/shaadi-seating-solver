@@ -16,7 +16,9 @@
     "test:watch": "vitest",
     "test:domain": "vitest run --project domain",
     "test:validator": "vitest run --project validator",
+    "test:optimizer": "vitest run --project optimizer",
     "measure:validator": "node packages/validator/scripts/measure-400.js",
+    "bench:optimizer": "node packages/optimizer/test/benchmark/wedding400.bench.js",
     "lint": "eslint .",
     "check": "npm run lint && npm test"
   },
