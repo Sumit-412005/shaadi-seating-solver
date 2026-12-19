@@ -7,14 +7,14 @@
 > - [ARCHITECTURE.md](./ARCHITECTURE.md) — Modules, folder structure, models, DynamoDB design, APIs, algorithms, AWS architecture, testing & debugging strategy, ADRs, milestones
 > - [DEVELOPMENT_LOG.md](./DEVELOPMENT_LOG.md) — Chronological engineering log of verified work, commands, tests and next steps
 >
-> **Last reviewed**: 2026-12-19 (M7 completed — the web app is online and verified on the hosted site with the AWS backend).
+> **Last reviewed**: 2026-12-19 (M8 in progress — submission documents ready; the web app is online and verified since M7).
 
 ---
 
 ## Official Winter Hacks Problem Statement
 
 - **Event**: **Winter Hacks** — event 03 of the *Bharat Builds Tour*, organised by **WeMakeDevs** in collaboration with **AWS Builder Center**. Online, 17–20 Dec 2026; teams of 1–4.
-- **Official source**: [https://www.wemakedevs.org/aws/winter](https://www.wemakedevs.org/aws/winter) (accessed 2026-12-17). The separate Judges and Rules pages have not yet been reviewed.
+- **Official source**: [https://www.wemakedevs.org/aws/winter](https://www.wemakedevs.org/aws/winter) (accessed 2026-12-17). The [Rules page](https://www.wemakedevs.org/aws/winter/rules) was reviewed on 2026-12-19.
 
 ### The "Shaadi Seating Solver" Idea (official wording)
 > "Seat 400 guests at a winter wedding. Give grandparents a spot away from the draught, leave space for wheelchairs, and keep those two uncles at separate tables."
@@ -26,6 +26,7 @@
 ### Official Submission & Judging Facts
 - **Deliverables**: a code repository, a writeup and a **demo video under three minutes**. There is no live demo — judges see the video.
 - **Deadline**: the submission form closes at **midnight IST on Sunday, 20 Dec 2026**.
+- **Video**: on YouTube, public or unlisted, and it has to show the use of AWS. **Write-up**: the problem, the build, where AWS fits, and the AI coding tools used. **Work**: started after the opening on 2026-12-17, 8 AM IST; the Git history has to match.
 - **Judging criteria**: Idea and impact; Built on AWS; Design and usability; Execution; Demo video.
 - **AWS usage**: using AWS services or an AWS open-source project is mandatory to be eligible for a prize. Deploying to the AWS cloud is not strictly required, but this project is deployed (see `OD-07` in [PROJECT_REQUIREMENTS.md](./PROJECT_REQUIREMENTS.md#10-open-decisions)).
 
@@ -123,9 +124,9 @@ Priorities are defined in [PROJECT_REQUIREMENTS.md §9](./PROJECT_REQUIREMENTS.m
 
 | Aspect | Status |
 | :--- | :--- |
-| **Current milestone** | **M7 — Frontend: completed** (2026-12-19). The web app is complete for `P0`, online at `https://main.d2q3x1flukypfm.amplifyapp.com`, and verified there in Chrome with the deployed backend. M8 (integration and submission) is not started. |
-| **Next step** | 1. The project owner reviews M7 and approves the commit. 2. M8: public repository (`DR-01`), writeup (`DR-02`), demo video (`DR-03`), and `P1` items as time allows. |
-| **Repository** | Git initialized (`main`); baseline `bc334c5`, Task 2 review `949d639`, M2 `f4f68b3`, M3 `32bd295`, M4 `9d14668`, M5 `9d13f98` and M6 `4341fdb` committed. M7 is not committed. No hosted remote yet (`OD-06`). |
+| **Current milestone** | **M7 — Frontend: completed** (2026-12-19). The web app is complete for `P0`, online at `https://main.d2q3x1flukypfm.amplifyapp.com`, and verified there in Chrome with the deployed backend. **M8 — Submission: in progress.** Security audit, [README.md](./README.md), [SUBMISSION_WRITEUP.md](./SUBMISSION_WRITEUP.md), [DEMO_SCRIPT.md](./DEMO_SCRIPT.md) and screenshots are done. |
+| **Next step** | 1. Publish the repository on GitHub (`DR-01`). 2. The project owner records the video and uploads it to YouTube (`DR-03`). 3. The project owner submits the form before midnight IST on 20 Dec 2026. |
+| **Repository** | Branch `main`, one commit for each milestone since 2026-12-18. On 2026-12-19, before the first publication, a local folder path was removed from the older versions of `DEVELOPMENT_LOG.md`. Authors, dates, order and messages are the same, but the commit IDs changed, so IDs in older log entries do not exist any more. |
 | **Application source code** | `packages/domain` (M2), `packages/validator` (M3: `F1`–`F8` feasibility, `HC-01`..`HC-07` registry, `SP-01`..`SP-05` scoring + normalization, lock audit, `validatePlan`, `validateAdjustment`) and `packages/optimizer` (M4: `optimizeSeating`, `reoptimizeSeating` — seeded PRNG, constructive + repair + bounded backtracking, simulated annealing with relocate/swap/family-block moves and incremental scoring, multi-start, seat assignment, explanations (at least one tag and a one-sentence summary for every guest), `PlanDiff`, `INCREMENTAL` re-optimization) implemented. M5 added `packages/persistence` (repositories for all entities on one table port, with a DynamoDB adapter and an in-memory table, transactions, batch writer) and `packages/backend` (HTTP API, services, validation, optimization workflow tasks, event cleanup, local development server). M6 added `packages/backend/src/aws` (Lambda entry points and the ports for Step Functions and Lambda) and `infra/`. M7 added `apps/web`: sign-in, events, overview, guests, tables, seating plan, optimization with results and explanations, late RSVPs, history ([ARCHITECTURE.md §16](./ARCHITECTURE.md#16-web-app-appsweb)). `e2e/` is an unused placeholder; the browser test is `infra/scripts/e2e-web.js`. |
 | **Dependencies installed** | Root `devDependencies`: `eslint` `^10`, `@eslint/js`, `globals`, `vitest` `^5`, `fast-check` `^5`, `aws-sdk-client-mock` `^4`; for `infra/` since M6: `esbuild`, `jsonata`, `yaml` and five AWS clients for the scripts (`client-accessanalyzer`, `client-cloudformation`, `client-cloudwatch-logs`, `client-cognito-identity-provider`, `client-sts`); since M7 also `client-amplify`, `vite`, `@vitejs/plugin-react`, `tailwindcss`, `@tailwindcss/vite`, `@testing-library/*`, `jsdom`, `playwright` and `eslint-plugin-react-hooks`. Runtime dependencies: `apps/web` (`react`, `react-dom`, `react-router`, `aws-amplify`, `lucide-react`, two font packages, since M7), `packages/persistence` (`@aws-sdk/client-dynamodb`, `@aws-sdk/lib-dynamodb` `^3`) and `packages/backend` (`@aws-sdk/client-sfn`, `@aws-sdk/client-lambda` `^3`, since M6). The other packages depend only on `@shaadi/*` packages, and `packages/domain` on nothing. |
 | **AWS resources / deployment** | Region `ap-south-1`. Stack `shaadi-seating-solver-dev`, status `UPDATE_COMPLETE`, 28 resources: table, user pool with client, HTTP API with the public stage `$default`, 7 functions, state machine, 5 roles, 4 log groups, permissions and settings of the functions. Stack `aws-sam-cli-managed-default`: bucket for uploads. Stack `shaadi-seating-dev-identity`: the deployment identity and, since M7, the Amplify app `shaadi-seating-dev-web` (branch `main`), online at `https://main.d2q3x1flukypfm.amplifyapp.com`. Its rewrite rule gives every address of the app the page `/index.html` with the status `200`. **Persistent data since M7**: the demo planner `demo-planner@example.com` and the event "Wedding of Ananya and Kabir" with the sample wedding (400 confirmed, 24 pending, 16 declined, 48 tables, no plan yet). All test data was deleted. |

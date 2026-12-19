@@ -8,3 +8,22 @@ dist/
 *.log
 .DS_Store
 Thumbs.db
+
+# Credentials and private files
+.aws/
+*.pem
+*.key
+*.har
+*.bundle
+
+# Browser tests
+playwright-report/
+test-results/
+.playwright/
+
+# Editors and operating systems
+.vscode/
+.idea/
+*.swp
+desktop.ini
+*.tmp

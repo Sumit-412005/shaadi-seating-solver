@@ -1272,3 +1272,54 @@ No command was run against AWS.
 
 ### Next Step
 The project owner reviews M7 and approves the commit. Then M8.
+
+---
+
+## 2026-12-19 — M8: Security Audit and Submission Documents
+
+### Summary
+The repository was audited for publication, and the documents for the submission were written. The application, the optimizer, the infrastructure and the deployment were not changed. **M8 is in progress**: publishing the repository, recording and uploading the video, and submitting the form are still open.
+
+### Security Audit of the Complete History
+All 8 commits were checked: 441 versions of files, and the commit messages.
+
+| Check | Result |
+| :--- | :--- |
+| Gitleaks 8.30.1 (checksum verified), all commits | No leaks found |
+| Own search: AWS keys, private keys, tokens, passwords, GitHub tokens, AWS account numbers | None. The matches are invented values in tests, such as the account `123456789012`. |
+| Comparison with the real local values in `.env.demo` and `apps/web/.env.local` | The password, the address of the API and the IDs of the user pool were never committed. Only the region and the invented address `demo-planner@example.com` are in the repository. |
+| Files that should not be there (`.env*`, logs, builds, keys, browser data) | None, in any commit |
+| Dates | All commits are from 2026-12-18 and 2026-12-19, after the opening of the event on 2026-12-17, 8 AM IST |
+| Personal data | One finding: the entry of Task 1 in this file contained a local folder path with a user name, in the first 7 commits |
+
+**Correction of the history.** Before the change, a complete backup was made with `git bundle`, verified and restored once as a test. Then `git-filter-repo` replaced the path with `<project root>` in a separate clone. The comparison of the old and the new history:
+- authors, dates, time zones, order and messages of all 8 commits are identical;
+- in each of the first 7 commits exactly one line of `DEVELOPMENT_LOG.md` differs, and the files of the last commit are identical;
+- the path is in no commit any more.
+
+Nothing had been published before, so nothing was overwritten on a server. **The commit IDs changed**: IDs in older entries of this log do not exist any more, and the commits are found by their messages.
+
+`.gitignore` now also covers credential files, browser test results, and files of editors and operating systems.
+
+### Files
+- **New**: [README.md](./README.md), [SUBMISSION_WRITEUP.md](./SUBMISSION_WRITEUP.md), [DEMO_SCRIPT.md](./DEMO_SCRIPT.md), six pictures in `docs/screenshots/`
+- **Changed**: `.gitignore` and the four documents. `OD-06` and `OD-08` are resolved.
+
+### Commands Executed & Real Results
+
+| Check | Result |
+| :--- | :--- |
+| `npm run check` | Exit code `0`: lint without findings, 78 test files, 1217 tests passed |
+| The steps of the demo video on the hosted site in Chrome, twice, each with a temporary event | All worked, without browser errors. 400 of 400 guests were seated; after a family of four confirmed, 400 and 399 of 400 kept their table. The temporary events were deleted, and the demo wedding was not changed. |
+| Waiting time for the optimization on the screen | 7.0 s the first time, 3.4 s the second time; re-optimization 2.9 s and 2.4 s |
+| Local setup of the README in a fresh clone | `npm ci`, the local backend with the sample wedding, and the web app worked |
+| Licences of all direct dependencies | MIT, Apache-2.0, ISC and SIL OFL 1.1 |
+
+No AWS command was run, and nothing was deployed.
+
+### Open
+- The project has no licence file. The project owner has to choose one.
+- The demonstration wedding still has no plan. The video uses a fresh event for each take ([DEMO_SCRIPT.md](./DEMO_SCRIPT.md)).
+
+### Next Step
+Publish the repository on GitHub, record and upload the video, and submit the form before midnight IST on 20 Dec 2026.

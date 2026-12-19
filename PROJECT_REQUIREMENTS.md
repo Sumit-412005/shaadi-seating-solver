@@ -161,9 +161,9 @@ From the official Winter Hacks page (accessed 2026-12-17). Deadline: submission 
 
 | ID | Deliverable | Notes |
 | :--- | :--- | :--- |
-| **DR-01** | Public code **repository** | Requires a hosted Git remote (not yet configured — see `OD-06`). |
-| **DR-02** | Project **writeup** | Explains problem, approach, AWS architecture, limitations (heuristic, no optimality claim). |
-| **DR-03** | **Demo video under 3 minutes** | There is no live demo; the video is what judges see. Must show the 400-guest plan, warm/wheelchair/conflict handling and a last-minute family RSVP re-optimization. |
+| **DR-01** | Public code **repository** | On GitHub (`OD-06`). Audited and prepared on 2026-12-19. |
+| **DR-02** | Project **writeup** | Explains problem, approach, AWS architecture, limitations (heuristic, no optimality claim), and the AI coding tools used. Written: [SUBMISSION_WRITEUP.md](./SUBMISSION_WRITEUP.md). |
+| **DR-03** | **Demo video under 3 minutes** | There is no live demo; the video is what judges see. Must show the 400-guest plan, warm/wheelchair/conflict handling, a last-minute family RSVP re-optimization, and the use of AWS. On YouTube, public or unlisted. Script: [DEMO_SCRIPT.md](./DEMO_SCRIPT.md); the recording is open. |
 
 Judging criteria (official): Idea and impact; Built on AWS; Design and usability; Execution; Demo video. Using AWS services or an AWS open-source project is mandatory for prize eligibility; deploying to the AWS cloud is not strictly mandatory but supports the "Built on AWS" criterion.
 
@@ -330,8 +330,8 @@ No requirement was deleted; every previously listed capability is kept in a tier
 | **OD-03** | Plus-one modelling. | Deferred (`P2`): add `plusOneOfGuestId`. MVP: plus-ones are ordinary guests in the host's family or linked by `FRIEND` priority 3. | Product |
 | **OD-04** | Use of `vipTier` (`HEAD_TABLE`). | Stored metadata only in MVP; head-table placement via manual locks (`P1`). | Product |
 | **OD-05** | AWS region. | **Resolved 2026-12-18: `ap-south-1`** (Mumbai). The scripts refuse any other region. | User (resolved) |
-| **OD-06** | Hosted Git remote (GitHub/GitLab/Bitbucket/CodeCommit) for the public repo. | Required for `DR-01`; not yet configured. Amplify Hosting does not need it (`ADR-023`). | User |
+| **OD-06** | Hosted Git remote (GitHub/GitLab/Bitbucket/CodeCommit) for the public repo. | Required for `DR-01`. **Resolved 2026-12-19**: GitHub. Amplify Hosting does not need it (`ADR-023`). | User |
 | **OD-07** | Deploy to AWS before the deadline vs. local demo. | Recommend deploying the SAM stack + Amplify (supports "Built on AWS"); fallback: local Vite + deployed backend. **Resolved 2026-12-19**: the backend and the web app are both deployed. | User |
-| **OD-08** | Exact deadline interpretation ("midnight IST" on 20 Dec). | Treat as end of 20 Dec 2026 IST; confirm on the official Rules page (not yet reviewed). | User |
+| **OD-08** | Exact deadline interpretation ("midnight IST" on 20 Dec). | **Resolved 2026-12-19**: the end of Sunday, 20 Dec 2026, IST, according to the official event page. | User |
 | **OD-09** | Should an exhaustive search that finds no plan be reported as `INFEASIBLE`? (Raised in M4.) The optimizer's bounded backtracking sometimes explores the whole search space without finding a plan (`diagnostics.searchCompleted = true`), which proves that no plan exists under the valid locks. | **Resolved 2026-12-18: no, the contract stays as it is.** `INFEASIBLE` is reserved for infeasibility established by `F1`–`F8` before the search. Search exhaustion returns `NO_SOLUTION_FOUND`, and `diagnostics.searchCompleted` says whether the bounded search was exhaustive. §4, `AC-03` and the result API are unchanged. See `ADR-013`. | Product (resolved) |
 | **OD-10** | Explanation coverage for `AC-14` (`P1`). (Raised in M4.) A guest with no lock, no seating need, no family or friend at the table, no matching zone preference and no preserved table got no tag, because `EXPLANATION_TAG` had no generic value. | **Resolved 2026-12-18: one generic tag.** `EXPLANATION_TAG` gains `GENERAL_PLACEMENT`. The optimizer uses it only when no specific tag applies, and its text claims no reason. `SeatAssignment` is unchanged, and `[]` stays valid for existing data. See `ADR-014`. The decision covers tags only; the summary string that `AC-14` also requires was added in the M4 finalization (`ADR-015`). | Product (resolved) |
