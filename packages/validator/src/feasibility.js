@@ -274,14 +274,18 @@ export function checkFeasibility({ snapshot, baselineAssignments }) {
         : `Available WARM wheelchair seats (${wcWarm}) cover confirmed unplaced wheelchair+warm guests (${unplacedWH}).`,
   });
 
-  const f5Required = unplacedH + Math.max(0, unplacedWonly - wcNonWarm);
+  // Wheelchair users who do not need warmth take a warm seat only where it is the last wheelchair seat. More
+  // of them than the warm tables have free wheelchair seats cannot sit there: that shortage belongs to F2 or
+  // F4, and no warm seat would help.
+  const overflowToWarm = Math.min(Math.max(0, unplacedWonly - wcNonWarm), Math.max(0, wcWarm - unplacedWH));
+  const f5Required = unplacedH + overflowToWarm;
   const f5 = makeCheckResult({
     check: FEASIBILITY_CHECK_ID.F5,
     required: f5Required,
     available: capWarm,
     message:
       f5Required > capWarm
-        ? `Warm-seating guests (${unplacedH}) plus wheelchair overflow into WARM tables (${Math.max(0, unplacedWonly - wcNonWarm)}) require ${f5Required} WARM seats, exceeding available WARM capacity (${capWarm}).`
+        ? `Warm-seating guests (${unplacedH}) plus wheelchair overflow into WARM tables (${overflowToWarm}) require ${f5Required} WARM seats, exceeding available WARM capacity (${capWarm}).`
         : `Available WARM capacity (${capWarm}) covers warm-seating demand plus wheelchair overflow (${f5Required}).`,
   });
 

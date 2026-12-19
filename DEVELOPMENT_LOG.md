@@ -1354,3 +1354,58 @@ The tests on AWS and in the browser were not repeated, and no AWS command was ru
 
 ### Next Step
 Push `main`, check the public repository, record and upload the video, and submit the form before midnight IST on 20 Dec 2026.
+
+---
+
+## 2026-12-19 — Defect: a Missing Wheelchair Seat Was Also Reported as a Missing Warm Seat
+
+### Summary
+The project owner found a wrong number in the feasibility check of the deployed app. The cause was the formula of `F5` in the validator, together with an unclear label. Both are corrected, with regression tests. No data in AWS was changed. The deployment is a separate step and not part of this entry.
+
+### Defect
+An event with 8 confirmed guests and one `NEUTRAL` table (10 seats, 1 of them for a wheelchair). Two guests need a wheelchair seat, nobody needs warmth. The app correctly said that no plan is possible, but gave two reasons:
+
+| Check | Shown | Correct |
+| :--- | :--- | :--- |
+| `F2` Wheelchair seats | 2 needed, 1 there | the same |
+| `F5` "Warm seats, with wheelchair users who need them" | **1 needed, 0 there** | 0 needed, 0 there |
+
+### Data Flow
+Read in the deployed app with the demo planner, with `GET` requests and the feasibility request, which stores nothing:
+- The numbers belong to the event "Accessibility Capacity Stress Test". The two events "Winter Grand Reception" of the same planner have 440 guests each and are feasible.
+- Both guests are stored with `requiresWheelchair: true`, `requiresWarmSeating: false`, `preferredZone: null`. All flags of all guests in these three events are booleans, and no record belongs to another event.
+- The report was computed from the current data version. The local validator gives the same wrong number for the same records.
+
+So the form, the API, the storage and the snapshot are correct. The API refuses `"false"` and every other value that is not a boolean.
+
+### Root Cause
+`F5` also counts wheelchair users who do not need warmth, if they find no wheelchair seat at the other tables, because they then take a seat at a warm table. The formula `|H| + max(0, |W\WH| − wc(NonWarm))` did not ask whether the warm tables have a wheelchair seat for them. Here they have none. The guest without a wheelchair seat, whom `F2` had already reported, was counted once more as a guest for a warm seat. The label then read as if this guest needed warmth.
+
+### Correction
+- [feasibility.js](./packages/validator/src/feasibility.js): the overflow is at most the number of wheelchair seats at warm tables that are not needed by guests who need both. Definition: [ARCHITECTURE.md §7.1](./ARCHITECTURE.md#71-checkfeasibility--sound-necessary-conditions).
+- [labels.js](./apps/web/src/lib/labels.js): `F5` is now "Seats at warm tables, with wheelchair users who only fit there".
+- **The verdict of an event never changes**: the number differs only when `F2` or `F4` fails, and then no plan is possible anyway. The seven required rules, the optimizer and the API are unchanged.
+
+### Tests Added (30)
+- **Validator**: 14 in [wheelchairWarmDemand.test.js](./packages/validator/test/unit/wheelchairWarmDemand.test.js), compared with brute force. The exhaustive test over 23 940 small events now also requires that `F3`–`F5` never fail if nobody needs warmth.
+- **Persistence**: the needs of a guest after creating, changing and loading the snapshot, on every implementation of the table (3).
+- **API**: the flags as stored, missing and with wrong types, for adding, changing and importing (8); the shortage in the check and in a job, fresh data in every check, and two events side by side (3).
+- **Web app**: taking away the need for warmth in the form, and the rows of the check (2).
+
+### Commands Executed & Real Results
+
+| Command | Result |
+| :--- | :--- |
+| New tests with the old code | The tests of the wrong number failed, also the exhaustive one. The tests of the form, the storage and the types passed. |
+| `npm run check` | Exit code `0`: lint without findings, 79 test files, 1247 tests passed |
+| Old and new formula for 95 256 combinations of counts | Same verdict for all; different number only where `F2` or `F4` fails |
+| The records of the event with the corrected validator | `INFEASIBLE`, only `F2` fails (deficit 1), `F5` 0 needed, 0 there |
+| `npm run build -w @shaadi/web`, `npm run build:lambda` | Exit code `0` |
+
+### Known Issues & Limitations
+- The deployed app shows the old number until the backend and the web app are deployed again.
+- `npm run test:dynamodb-aws` was not run; it now has one more test.
+- **A test can fail by chance.** [requestSequences.property.test.js](./packages/backend/test/property/requestSequences.property.test.js) requires that its 60 random sequences contain at least one infeasible job. This failed in 1 of 102 runs with the code published before this change, and in 2 of 46 runs of the backend tests now. No rule of the application was broken in the run whose output was kept. The test was not changed.
+
+### Next Step
+The project owner reviewed the correction and approved the commit, the push and the deployment. Next: deploy the backend and the web app, and check the event in the deployed app.

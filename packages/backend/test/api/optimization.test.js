@@ -143,6 +143,49 @@ describe('the outcome of a job', () => {
   });
 });
 
+describe('the feasibility check', () => {
+  const STRESS = {
+    guests: [...guests(2, { requiresWheelchair: true, requiresWarmSeating: false }, 'w'), ...guests(6)],
+    tables: tables({ capacity: 10, wheelchairSlots: 1, zone: 'NEUTRAL' }),
+  };
+  const check = async ({ must, event }) => {
+    const { inputDataVersion, report } = await must(200, 'POST', `${event}/feasibility`);
+    return { inputDataVersion, outcome: report.outcome, needed: Object.fromEntries(report.checks.slice(0, 5).map((c) => [c.check, c.required])), failed: report.blockers.map((b) => b.check) };
+  };
+
+  test('a missing wheelchair seat is not reported as a missing warm seat, neither by the check nor by a job', async () => {
+    const world = await createWorld({ data: STRESS });
+    expect(await check(world)).toMatchObject({ outcome: 'INFEASIBLE', needed: { F1: 8, F2: 2, F3: 0, F4: 0, F5: 0 }, failed: ['F2'] });
+    const job = await world.runJob('optimize');
+    expect(job).toMatchObject({ status: 'INFEASIBLE', resultPlanId: null, feasibilityReport: { blockers: [{ check: 'F2', required: 2, available: 1, deficit: 1 }] } });
+  });
+
+  test('every check uses the data as they are stored now', async () => {
+    const world = await createWorld({ data: STRESS });
+    const { must, event, id, getGuest } = world;
+    const first = await check(world);
+
+    await must(200, 'PATCH', `${event}/guests/${id.guest('w0')}`, { version: 1, requiresWarmSeating: true });
+    expect(await check(world)).toEqual({ inputDataVersion: first.inputDataVersion + 1, outcome: 'INFEASIBLE', needed: { F1: 8, F2: 2, F3: 1, F4: 1, F5: 1 }, failed: ['F2', 'F3', 'F4', 'F5', 'F7'] });
+
+    await must(200, 'PATCH', `${event}/guests/${id.guest('w0')}`, { version: 2, requiresWarmSeating: false, preferredZone: 'WARM' });
+    expect(await getGuest('w0')).toMatchObject({ requiresWheelchair: true, requiresWarmSeating: false, preferredZone: 'WARM' });
+    expect(await check(world)).toEqual({ ...first, inputDataVersion: first.inputDataVersion + 2 });
+
+    await must(200, 'PATCH', `${event}/tables/${id.table('t0')}`, { version: 1, wheelchairSlots: 2 });
+    expect(await check(world)).toMatchObject({ outcome: 'FEASIBLE', failed: [] });
+  });
+
+  test('an event is not influenced by the guests of another one', async () => {
+    const backend = createTestBackend();
+    const stress = await createWorld({ backend, data: STRESS });
+    const before = await check(stress);
+    const other = await createWorld({ backend, data: { guests: guests(3, { requiresWheelchair: true, requiresWarmSeating: true }, 'w'), tables: tables({ capacity: 5, wheelchairSlots: 3, zone: 'WARM' }) } });
+    expect(await check(stress)).toEqual(before);
+    expect(await check(other)).toMatchObject({ outcome: 'FEASIBLE', needed: { F1: 3, F2: 3, F3: 3, F4: 3, F5: 3 }, failed: [] });
+  });
+});
+
 describe('the options of a job', () => {
   test('come from the event, and the request overrides single values', async () => {
     const { must, event } = await createWorld({ event: { optimizerDefaults: { seed: 99, budget: FAST_BUDGET, weights: { FULL: { 'SP-01': 7 }, INCREMENTAL: { 'SP-05': 50 } } } } });

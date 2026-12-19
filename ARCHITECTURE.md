@@ -151,7 +151,7 @@ shaadi-seating-solver/
 │   │   │   └── validateAdjustment.js
 │   │   └── test/
 │   │       ├── helpers/            # builders; oracles (brute-force feasibility, HC-01..HC-07)
-│   │       ├── unit/               # feasibility, constraints, preferences, validatePlan, validateAdjustment, performance
+│   │       ├── unit/               # feasibility, wheelchairWarmDemand, constraints, preferences, validatePlan, validateAdjustment, performance
 │   │       └── property/           # validator (valid plans, injected violations, scores, F1–F8),
 │   │                               # arbitraryPlans (any plan, any locks)
 │   ├── optimizer/                  # M4 complete
@@ -699,12 +699,14 @@ Runs on the canonical snapshot after `IV-*` validation. Locked assignments (re-o
 | `F2` Wheelchair seats | `|W| ≤ wc(all)` |
 | `F3` Warm seats | `|H| ≤ cap(Warm)` |
 | `F4` Warm wheelchair seats | `|WH| ≤ wc(Warm)` |
-| `F5` Warm seats incl. wheelchair overflow | `|H| + max(0, |W\WH| − wc(NonWarm)) ≤ cap(Warm)` — wheelchair-only guests who cannot fit in non-warm wheelchair seats must use warm wheelchair seats, consuming warm capacity. This replaces the vague Task 1 "wheelchair-to-warm isolation" rule. |
+| `F5` Warm seats incl. wheelchair overflow | `|H| + min(max(0, |W\WH| − wc(NonWarm)), max(0, wc(Warm) − |WH|)) ≤ cap(Warm)` — wheelchair-only guests who cannot fit in non-warm wheelchair seats must use warm wheelchair seats, consuming warm capacity. At most as many can do so as warm wheelchair seats are left. This replaces the vague Task 1 "wheelchair-to-warm isolation" rule. |
 | `F6` Conflict clique | A clique of mutually conflicting confirmed guests found by a deterministic greedy search has size `> number of tables`. |
 | `F7` Warm conflict clique | A clique within `H` has size `> |Warm tables|`. |
 | `F8` Wheelchair conflict clique | A clique within `W` has size `> number of tables with wc ≥ 1`. |
 
 `F1`–`F5` are **exact** for the capacity/zone/wheelchair counting sub-problem when there are no conflicts (within a zone class, any count-feasible distribution can be realised table by table). They stay exact around valid locks, because only the free seats count. Tests confirm this against a brute-force solver (§13): on all 23 940 conflict-free instances with at most 2 tables of up to 3 seats and at most 5 guests, and on random instances with up to 3 tables and 7 guests, with and without locks. Whenever `F3` fails, `F5` fails too; `F3` is kept because it names the simpler cause. `F6`–`F8` are sound (a found clique is a real proof) but incomplete (not finding one proves nothing).
+
+**`F4` and `F5` are different questions.** `F4` counts guests who need a wheelchair seat **and** warmth. `F5` counts the seats at `WARM` tables that will be taken: by everybody who needs warmth, and by wheelchair users without that need whose last free wheelchair seat is at a `WARM` table. `preferredZone` counts in neither. A wheelchair user for whom no wheelchair seat is left anywhere belongs to `F2` or `F4`, so `F5` leaves them out; without a guest who needs warmth, `F3`–`F5` never fail. The limit `wc(Warm) − |WH|` changes the number only when `F2` or `F4` fails, so it never changes the verdict.
 
 **Warnings** (non-blocking): `PENDING_DEMAND_EXCEEDS_SPARE` (emitted per category `SEATS`, `WARM_SEATS`, `WHEELCHAIR_SEATS` when spare ≥ 0 and pending demand exceeds spare), `HIGH_CONFLICT_DEGREE` (confirmed guests with confirmed-conflict degree ≥ `tables.length`), `WARM_PREFERENCE_DEMAND_EXCEEDS_SUPPLY`, `NO_CONFIRMED_GUESTS`.
 
@@ -1255,7 +1257,7 @@ Every service is paid by use; there is no EC2, NAT gateway, VPC or provisioned c
 
 > **Verification policy**: tests are reported as passing only after they have actually been executed against implemented code.
 >
-> As of M7, Layers 1–7, 9–12 and the local part of 13 are implemented and passing (`78` files, `1217` tests: domain `47`, validator `54`, optimizer `158`, persistence `375`, backend `372`, infra `126`, web `85`). Layer 10 also passes against DynamoDB in AWS (§13.4). The deployed part of Layer 13 passes too (§13.5). Layer 8 was run locally with `npm run bench:optimizer`. Layer 14 passes with the backend in AWS, with the app on this computer and on the hosted site (§13.6).
+> As of M8, Layers 1–7, 9–12 and the local part of 13 are implemented and passing (`79` files, `1247` tests: domain `47`, validator `68`, optimizer `158`, persistence `378`, backend `383`, infra `126`, web `87`). Layer 10 also passes against DynamoDB in AWS (§13.4). The deployed part of Layer 13 passes too (§13.5). Layer 8 was run locally with `npm run bench:optimizer`. Layer 14 passes with the backend in AWS, with the app on this computer and on the hosted site (§13.6).
 
 Installed: ESLint 10 (`eslint`, `@eslint/js`, `globals`), Vitest 5 (`vitest`), `fast-check` (`^5.0.1`), `aws-sdk-client-mock` (`^4.1.0`, M5), `jsonata` and `yaml` (M6, to run the state machine and read the template), React Testing Library with jsdom and Playwright (M7).
 

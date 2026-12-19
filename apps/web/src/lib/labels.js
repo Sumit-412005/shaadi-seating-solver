@@ -51,7 +51,7 @@ export const FEASIBILITY_LABEL = Object.freeze({
   F2: 'Wheelchair seats',
   F3: 'Seats at warm tables',
   F4: 'Wheelchair seats at warm tables',
-  F5: 'Warm seats, with wheelchair users who need them',
+  F5: 'Seats at warm tables, with wheelchair users who only fit there',
   F6: 'Tables to separate conflicts',
   F7: 'Warm tables to separate conflicts',
   F8: 'Wheelchair tables to separate conflicts',

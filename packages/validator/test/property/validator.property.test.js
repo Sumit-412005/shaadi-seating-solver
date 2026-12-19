@@ -438,16 +438,20 @@ describe('F1-F5 exactness, exhaustively', () => {
     const event = makeTestEvent(952, 'Exhaustive');
     const wrong = [];
     const decidedBy = new Map();
+    const inventedWarmth = [];
     for (const tables of multisets(tableKinds, 2)) {
       for (const guests of multisets(guestKinds, 5)) {
         const snapshot = tinySnapshot(event, { tables, guests });
         const { feasible, blockers } = checkFeasibility({ snapshot });
         if (feasible !== isBruteForceFeasible(snapshot)) wrong.push({ tables, guests, blockers });
         const failed = blockers.map((b) => b.check).join(' ');
+        // If nobody needs warmth, the missing seats are of another kind.
+        if (/F[345]/.test(failed) && !guests.some((g) => g.requiresWarmSeating)) inventedWarmth.push({ tables, guests, failed });
         decidedBy.set(failed, (decidedBy.get(failed) ?? 0) + 1);
       }
     }
     expect(wrong.slice(0, 3)).toEqual([]);
+    expect(inventedWarmth.slice(0, 3)).toEqual([]);
     // Random instances rarely depend on one check alone. Here each check decides some instances on its
     // own, so losing any of them is noticed. Only F3 never does: whenever it fails, F5 fails too.
     for (const check of ['F1', 'F2', 'F4', 'F5']) expect(decidedBy.get(check) ?? 0, check).toBeGreaterThan(0);

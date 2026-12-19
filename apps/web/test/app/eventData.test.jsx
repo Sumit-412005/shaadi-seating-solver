@@ -140,6 +140,21 @@ test('a guest can be changed and deleted', async () => {
   expect(await stored()).toBeUndefined();
 });
 
+test('the need for warmth can be taken away from a wheelchair user, and the form shows what is stored', async () => {
+  const { user } = renderApp({ path: `${world.event}/guests` });
+  const openForm = async () => {
+    await user.click(await screen.findByRole('button', { name: /Asha Sharma/ }));
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    return { wheelchair: await screen.findByRole('checkbox', { name: /wheelchair seat/ }), warm: screen.getByRole('checkbox', { name: /warm table/ }) };
+  };
+  const { wheelchair, warm } = await openForm();
+  expect([wheelchair.checked, warm.checked]).toEqual([true, true]);
+  await user.click(warm);
+  await user.click(screen.getByRole('button', { name: 'Save' }));
+  await screen.findByText('Asha Sharma was updated.');
+  expect(await world.getGuest('g1')).toMatchObject({ requiresWheelchair: true, requiresWarmSeating: false, version: 2 });
+});
+
 test('friends with a priority and conflicts with a note can be added and removed', async () => {
   const { user } = renderApp({ path: `${world.event}/guests?search=jaya` });
   await user.click(await screen.findByRole('button', { name: /Jaya/ }));

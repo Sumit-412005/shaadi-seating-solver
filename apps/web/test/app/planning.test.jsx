@@ -57,6 +57,20 @@ describe('the optimization', () => {
     expect(screen.queryByText(/^Valid/)).not.toBeInTheDocument();
   });
 
+  test('a missing wheelchair seat is shown as that, not as a missing warm seat', async () => {
+    const needsWheelchair = { rsvpStatus: 'CONFIRMED', requiresWheelchair: true };
+    world = await createWorld({ data: { guests: [{ externalId: 'a', firstName: 'Aarav', ...needsWheelchair }, { externalId: 'p', firstName: 'Priya', ...needsWheelchair }], tables: [{ externalId: 't', label: 'Table 1', capacity: 10, wheelchairSlots: 1 }] } });
+    server = connect(world);
+    const { user } = renderApp({ path: `${world.event}/optimize` });
+    await user.click(await screen.findByRole('button', { name: 'Check' }));
+    expect(await screen.findByText('No plan is possible with these tables')).toBeInTheDocument();
+    const row = (label) => screen.getByText(label).closest('li');
+    expect(row('Wheelchair seats')).toHaveTextContent('2 needed, 1 there');
+    expect(row('Wheelchair seats at warm tables')).toHaveTextContent('0 needed, 0 there');
+    expect(row('Seats at warm tables, with wheelchair users who only fit there')).toHaveTextContent('0 needed, 0 there');
+    expect(screen.getAllByLabelText('Not enough')).toHaveLength(1);
+  });
+
   test('a lost connection is admitted, and the app can look again', async () => {
     let isOffline = true;
     server.answer(/GET .*\/jobs\/job_/, (next) => (isOffline ? json(403, { error: { code: 'FORBIDDEN', message: 'Not now.', details: null, requestId: 'r' } }) : next()));

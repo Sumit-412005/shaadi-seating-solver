@@ -81,6 +81,28 @@ test('guests can be filtered', async () => {
   expect(await names('search=')).toHaveLength(13);
 });
 
+describe('the flags for wheelchair and warmth', () => {
+  const FLAGS = ['requiresWheelchair', 'requiresWarmSeating'];
+
+  test.each(FLAGS)('%s is stored as it is given, and is false if it is missing', async (flag) => {
+    const { must } = world;
+    for (const [input, stored] of [[{ [flag]: true }, true], [{ [flag]: false }, false], [{}, false]]) {
+      const { guest } = await must(201, 'POST', guests, { firstName: 'Nina', ...input });
+      expect((await must(200, 'GET', `${guests}/${guest.id}`)).guest).toMatchObject({ requiresWheelchair: false, requiresWarmSeating: false, [flag]: stored });
+    }
+  });
+
+  test.each(['false', 'true', '', 0, 1, null])('%j is refused, not converted', async (value) => {
+    const { refused, id, event } = world;
+    for (const flag of FLAGS) {
+      const issue = { code: 'INVALID_BOOLEAN', field: flag };
+      expect((await refused(422, 'INPUT_INVALID', 'POST', guests, { firstName: 'Nina', [flag]: value })).details).toMatchObject([issue]);
+      expect((await refused(422, 'INPUT_INVALID', 'PATCH', `${guests}/${id.guest('g1')}`, { version: 1, [flag]: value })).details).toMatchObject([issue]);
+      await refused(422, 'INPUT_INVALID', 'POST', `${event}/import`, { guests: [{ externalId: 'n1', firstName: 'Nina', rsvpStatus: 'CONFIRMED', [flag]: value }] });
+    }
+  });
+});
+
 describe('changing a guest', () => {
   test('changes the given fields, counts the versions, and leaves the other guests alone', async () => {
     const { must, getGuest, id } = world;

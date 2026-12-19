@@ -56,6 +56,17 @@ export function defineSeatingInputContract(createTable) {
       expect(await db.relationships.get(EVENT_ID, 'rel_not-a-pair')).toBeNull();
     });
 
+    test('the needs of a guest stay what they were, as booleans, also in the snapshot for the optimizer', async () => {
+      const needs = ({ requiresWheelchair, requiresWarmSeating, preferredZone }) => ({ requiresWheelchair, requiresWarmSeating, preferredZone });
+      const wheelchairOnly = { requiresWheelchair: true, requiresWarmSeating: false, preferredZone: 'WARM' };
+      await db.guests.create(aGuest(1, wheelchairOnly), { now });
+      await db.guests.create(aGuest(2, { requiresWheelchair: true, requiresWarmSeating: true }), { now });
+      expect(needs(await db.guests.get(EVENT_ID, id('gst', 1)))).toEqual(wheelchairOnly);
+
+      await db.guests.update(await db.guests.get(EVENT_ID, id('gst', 2)), { requiresWarmSeating: false, preferredZone: 'WARM' }, { now });
+      expect((await db.events.loadSnapshot(EVENT_ID)).guests.map(needs)).toEqual([wheelchairOnly, wheelchairOnly]);
+    });
+
     test('lists every entity of the event, ordered by ID, and of no other event', async () => {
       const other = id('evt', 2);
       await db.events.create(anEvent({ id: other }));
