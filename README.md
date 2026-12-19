@@ -79,7 +79,7 @@ The browser never waits for the optimizer. It starts a job, the API answers at o
 
 It is a constraint-based search written in plain JavaScript. It is **not** machine learning, and no AI model is used at runtime.
 
-**Required rules** are never broken: table capacity, separated conflicts, wheelchair seats, warm tables for those who need them, exactly one seat for every confirmed guest, none for the others, and no seat used twice. **Wishes** are met as far as possible and give a score: families together, friends together, preferred zones, well-filled tables, and few changes after a late RSVP.
+**Required rules** (hard constraints) are never broken: table capacity, separated conflicts, wheelchair seats, warm tables for those who need them, exactly one seat for every confirmed guest, none for the others, and no seat used twice. **Wishes** (soft preferences) are met as far as possible and give a score: families together, friends together, preferred zones, well-filled tables, and few changes after a late RSVP.
 
 1. **Feasibility check.** Simple counting finds impossible weddings first, for example fewer warm seats than guests who need one, and names the shortage.
 2. **Greedy, most constrained first.** The guests with the fewest possible tables get a seat before the others.
@@ -123,7 +123,7 @@ infra                  SAM template, state machine, deployment and test scripts
 You need **Node.js 24 or newer**, npm 10 or newer, and Git. No AWS account is necessary: the local backend keeps its data in memory.
 
 ```bash
-git clone <address of this repository>
+git clone https://github.com/Sumit-412005/shaadi-seating-solver.git
 cd shaadi-seating-solver
 npm ci
 ```
@@ -178,24 +178,26 @@ The scripts refuse to run as the root user and need a deployment identity that t
 
 AI coding tools were used to build this project:
 
-- **Claude Code** (Anthropic): architecture review, a large part of the code and tests, AWS deployment scripts, and documentation.
-- **Google Antigravity**: coding assistance during development.
-- **ChatGPT** (OpenAI): planning, explanations and help with texts.
+- **Claude Code** (Anthropic): architecture review, a large part of the code and tests, debugging, AWS integration and deployment support, and documentation.
+- **Google Antigravity**: coding assistance and review during development.
+- **ChatGPT** (OpenAI): project planning, architecture discussions, technical explanations, preparation of prompts, and help with the submission texts.
 
 The project owner set the goals, made the decisions, reviewed the milestones and controls the AWS account. The app itself contains no AI model.
 
 ## Credits and licences
 
-The code in this repository was written for this project during the hackathon. It uses these third-party packages, installed through npm and not copied into the repository:
+The code in this repository was written for this project during the hackathon. It is available under the [MIT License](./LICENSE), copyright (c) 2026 Sumit Singha Roy.
+
+The licence does not cover third-party work. The project uses these packages, which keep their own licences. They are installed through npm and not copied into the repository:
 
 - [React](https://react.dev), [React Router](https://reactrouter.com), [Vite](https://vite.dev), [Tailwind CSS](https://tailwindcss.com) (MIT)
 - [AWS SDK for JavaScript](https://github.com/aws/aws-sdk-js-v3), [AWS Amplify JavaScript](https://github.com/aws-amplify/amplify-js), [Playwright](https://playwright.dev) (Apache-2.0)
 - [Lucide](https://lucide.dev) icons (ISC)
 - Fonts [Marcellus](https://fontsource.org/fonts/marcellus) and [Instrument Sans](https://fontsource.org/fonts/instrument-sans), through Fontsource (SIL Open Font License 1.1)
-- Development tools: Vitest, ESLint, fast-check, Testing Library, jsdom, esbuild, JSONata, aws-sdk-client-mock (MIT), yaml (ISC)
+- Development tools: Vitest, ESLint, fast-check, Testing Library, jsdom, esbuild, JSONata, aws-sdk-client-mock (MIT), yaml (ISC). Some of their own dependencies have other licences, such as MPL-2.0 (Lightning CSS) and CC BY 4.0 (the browser data of caniuse-lite).
 
 The idea "Shaadi Seating Solver" comes from the Winter Hacks project list. No template, stock image or other foreign asset is used.
 
 ## Documentation
 
-[PROJECT_CONTEXT.md](./PROJECT_CONTEXT.md) · [PROJECT_REQUIREMENTS.md](./PROJECT_REQUIREMENTS.md) · [ARCHITECTURE.md](./ARCHITECTURE.md) · [DEVELOPMENT_LOG.md](./DEVELOPMENT_LOG.md) · [SUBMISSION_WRITEUP.md](./SUBMISSION_WRITEUP.md) · [DEMO_SCRIPT.md](./DEMO_SCRIPT.md)
+[PROJECT_CONTEXT.md](./PROJECT_CONTEXT.md) · [PROJECT_REQUIREMENTS.md](./PROJECT_REQUIREMENTS.md) · [ARCHITECTURE.md](./ARCHITECTURE.md) · [DEVELOPMENT_LOG.md](./DEVELOPMENT_LOG.md) · [SUBMISSION_WRITEUP.md](./SUBMISSION_WRITEUP.md) · [DEMO_SCRIPT.md](./DEMO_SCRIPT.md) · [LICENSE](./LICENSE)

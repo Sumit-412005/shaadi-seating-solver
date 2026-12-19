@@ -161,7 +161,7 @@ From the official Winter Hacks page (accessed 2026-12-17). Deadline: submission 
 
 | ID | Deliverable | Notes |
 | :--- | :--- | :--- |
-| **DR-01** | Public code **repository** | On GitHub (`OD-06`). Audited and prepared on 2026-12-19. |
+| **DR-01** | Public code **repository** | On GitHub (`OD-06`): [Sumit-412005/shaadi-seating-solver](https://github.com/Sumit-412005/shaadi-seating-solver), under the [MIT License](./LICENSE). Audited and published on 2026-12-19. |
 | **DR-02** | Project **writeup** | Explains problem, approach, AWS architecture, limitations (heuristic, no optimality claim), and the AI coding tools used. Written: [SUBMISSION_WRITEUP.md](./SUBMISSION_WRITEUP.md). |
 | **DR-03** | **Demo video under 3 minutes** | There is no live demo; the video is what judges see. Must show the 400-guest plan, warm/wheelchair/conflict handling, a last-minute family RSVP re-optimization, and the use of AWS. On YouTube, public or unlisted. Script: [DEMO_SCRIPT.md](./DEMO_SCRIPT.md); the recording is open. |
 

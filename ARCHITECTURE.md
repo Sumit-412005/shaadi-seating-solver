@@ -105,6 +105,7 @@ shaadi-seating-solver/
 ├── .gitignore
 ├── .env.example                    # settings of the local backend
 ├── README.md                       # for visitors of the public repository
+├── LICENSE                         # MIT
 ├── SUBMISSION_WRITEUP.md, DEMO_SCRIPT.md  # hackathon submission
 ├── docs/screenshots/               # pictures for the README, with sample data only
 ├── PROJECT_CONTEXT.md
@@ -1443,7 +1444,7 @@ The seating depends on the entity IDs, because the optimizer sorts its input by 
 | **M5** | Persistence & backend | Repositories, batch writer, transactions, staged plans, import, services, HTTP router, Step Functions task handlers, local backend, smoke test, 400-guest measurement + tests | **Completed** (2026-12-18; verified on AWS in M6) |
 | **M6** | AWS infrastructure | Lambda entry points that connect `createApi`, `createWorkflowTasks` and `createEventCleanup` with AWS; `template.yaml`, ASL definition, Cognito, IAM, deployment identity; verification of the DynamoDB adapter on a temporary development table (§13.4); dev deployment; AWS integration tests. Amplify (`amplify.yml`) moved to M7, where there is something to host | **Completed** (2026-12-19): deployed to `ap-south-1`; DynamoDB adapter, API and 400-guest workflow verified on AWS and measured |
 | **M7** | Frontend | Auth, events, guests/families, tables/zones, import + sample wedding, dashboard, optimize/re-optimize, batch RSVP, activation, diff summary + component tests; also manual moves and locks, history, explanations, CSV export and the browser test; Amplify Hosting | **Completed** (2026-12-19): online at `https://main.d2q3x1flukypfm.amplifyapp.com`; the workflow of a planner is verified in Chrome on the hosted site with the deployed backend (§13.6) |
-| **M8** | Integration & submission | Security audit of the history, README, writeup (`DR-02`), demo video (`DR-03`), public repo (`DR-01`) | In progress (2026-12-19): documents ready; publication, video and form open |
+| **M8** | Integration & submission | Security audit of the history, README, writeup (`DR-02`), demo video (`DR-03`), public repo (`DR-01`) | In progress (2026-12-19): documents ready, repository public; video and form open |
 
 ### 15.1 Hackathon Delivery Plan
 

@@ -1323,3 +1323,34 @@ No AWS command was run, and nothing was deployed.
 
 ### Next Step
 Publish the repository on GitHub, record and upload the video, and submit the form before midnight IST on 20 Dec 2026.
+
+---
+
+## 2026-12-19 — M8: MIT License and Release Check Before the Publication
+
+### Summary
+The project owner chose the MIT License, with the copyright holder Sumit Singha Roy, and approved the publication at [Sumit-412005/shaadi-seating-solver](https://github.com/Sumit-412005/shaadi-seating-solver). This entry is part of the last commit before the first push, so it cannot contain the checks of the public repository. The application, the infrastructure and the deployment were not changed. **M8 is still in progress**: the video and the form are open.
+
+### Email Address in the History
+After the previous entry, at the owner's request, the private email address of the author was replaced by a GitHub noreply address in all 9 commits. A second backup was made and tested before. The comparison of every commit showed the same names, dates, time zones, messages, order and files. **The commit IDs changed once more.** Nothing had been published before.
+
+### Files
+- **New**: [LICENSE](./LICENSE)
+- **Changed**: [README.md](./README.md) (address for `git clone`, licence, AI tools), [SUBMISSION_WRITEUP.md](./SUBMISSION_WRITEUP.md) (link to the code, licence, AI tools), [DEMO_SCRIPT.md](./DEMO_SCRIPT.md) (address of the repository), and the status in the other three documents
+
+### Commands Executed & Real Results
+
+| Check | Result |
+| :--- | :--- |
+| Gitleaks 8.30.1, all 9 commits | No leaks found |
+| Own search in all 455 versions of files and in the messages: keys, tokens, passwords, values of `.env.demo` and `apps/web/.env.local`, private email address, local folder paths | No secret and no personal path. Found again: the region, the invented address `demo-planner@example.com`, and invented test values. |
+| Environment files in the history | Only `.env.example` and `apps/web/.env.example`, with placeholders |
+| The six pictures in `docs/screenshots/`, looked at one by one | Real app with generated guests; no password, token, path or AWS account number |
+| Licences of all installed packages, from `package-lock.json` | Runtime: MIT, Apache-2.0, ISC, BSD-3-Clause, 0BSD, and SIL OFL 1.1 for the two fonts. Development tools also: BSD-2-Clause, BlueOak-1.0.0, MPL-2.0 (Lightning CSS) and CC BY 4.0 (caniuse-lite). No package is copied into the repository. |
+| `npm run check` | Exit code `0`: lint without findings, 78 test files, 1217 tests passed |
+| Hosted site | Answers with `200`, also for `/events` |
+
+The tests on AWS and in the browser were not repeated, and no AWS command was run.
+
+### Next Step
+Push `main`, check the public repository, record and upload the video, and submit the form before midnight IST on 20 Dec 2026.

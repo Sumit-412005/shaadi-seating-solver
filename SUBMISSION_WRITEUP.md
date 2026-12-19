@@ -1,6 +1,6 @@
 # Shaadi Seating Solver: Project Write-up
 
-Winter Hacks, December 2026 · [Live app](https://main.d2q3x1flukypfm.amplifyapp.com) · [README](./README.md)
+Winter Hacks, December 2026 · [Live app](https://main.d2q3x1flukypfm.amplifyapp.com) · [Code](https://github.com/Sumit-412005/shaadi-seating-solver) · [README](./README.md)
 
 ## The problem
 
@@ -8,12 +8,12 @@ December is wedding season, and a big Indian wedding can have 400 guests. Somebo
 
 Most planners do this in a spreadsheet, where every change breaks something else. And then, on the last evening, a family of four says that they are coming after all.
 
-## What we built
+## The solution
 
 Shaadi Seating Solver is a web app for wedding planners. They enter guests, families and tables, mark who needs warmth or a wheelchair seat, and note who must be kept apart. One click finds a seat for everybody.
 
-- **Required rules are never broken**: capacity, wheelchair seats, warm tables for those who need them, separated guests, one seat per confirmed guest.
-- **Wishes are met as far as possible**: families and friends together, preferred zones, well-filled tables.
+- **Required rules (hard constraints) are never broken**: capacity, wheelchair seats, warm tables for those who need them, separated guests, one seat per confirmed guest.
+- **Wishes (soft preferences) are met as far as possible**: families and friends together, preferred zones, well-filled tables.
 - **Every seat has a reason** in plain words, so the planner can answer "Why am I sitting here?"
 - **Late answers are no drama**: the app re-optimizes while almost everybody keeps their table, and shows exactly what changed before the planner accepts it.
 - **It is honest**: if a plan is impossible, it says what is missing, for example four warm seats.
@@ -53,8 +53,8 @@ There is no sign-up, password reset or event deletion on the screen, and no CSV 
 
 ## AI coding tools used
 
-- **Claude Code** (Anthropic): architecture review, a large part of the code and tests, AWS deployment scripts, and documentation.
-- **Google Antigravity**: coding assistance during development.
-- **ChatGPT** (OpenAI): planning, explanations and help with texts.
+- **Claude Code** (Anthropic): architecture review, a large part of the code and tests, debugging, AWS integration and deployment support, and documentation.
+- **Google Antigravity**: coding assistance and review during development.
+- **ChatGPT** (OpenAI): project planning, architecture discussions, technical explanations, preparation of prompts, and help with the submission texts.
 
-We set the goals, made the decisions and reviewed the results. The app itself uses no AI model. Third-party packages and their licences are listed in the [README](./README.md#credits-and-licences).
+The project owner set the goals, made the decisions and reviewed the results. The app itself uses no AI model. The code is under the [MIT License](./LICENSE). Third-party packages and their licences are listed in the [README](./README.md#credits-and-licences).

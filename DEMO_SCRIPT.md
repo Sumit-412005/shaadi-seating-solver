@@ -111,4 +111,4 @@ If waiting for a job takes longer than planned, speed up or cut only the waiting
 
 **Suggested title:** Shaadi Seating Solver: 400 wedding guests, one click, built on AWS
 
-**Suggested description:** A seating planner for large winter weddings. It respects warm seating, wheelchairs and conflicts, and adapts the plan when a family answers late. Built with React, Node.js, AWS Step Functions, Lambda, DynamoDB, API Gateway, Cognito and Amplify for Winter Hacks 2026. Add the address of the repository here.
+**Suggested description:** A seating planner for large winter weddings. It respects warm seating, wheelchairs and conflicts, and adapts the plan when a family answers late. Built with React, Node.js, AWS Step Functions, Lambda, DynamoDB, API Gateway, Cognito and Amplify for Winter Hacks 2026. Code: https://github.com/Sumit-412005/shaadi-seating-solver
