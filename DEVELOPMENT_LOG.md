@@ -1521,3 +1521,49 @@ Everything that needs AWS: `npm run smoke:aws`, `npm run e2e:web`, `npm run test
 
 ### Next Step
 The project owner reviews the changes and decides on the commit, the push and the deployment. The order matters: **first the backend** (`npm run aws:deploy`), then the web app (`npm run web:deploy`). The web app from before the audit works with the new backend (87 of 87 tests), also in a tab that stays open. The new web app with the old backend would show a new "No plan is possible" only as an earlier result, without its reasons (135 of 140 tests). After a deployment, the live site has to be checked with the existing events.
+
+---
+
+## 2026-12-20 — Final Release: the Audited Version Is Live
+
+### Summary
+With the approval of the project owner, the audited version (commit `a628ff6`) was deployed to the existing stack and the existing Amplify app: first the backend, then the web app. An earlier release attempt with Google Antigravity had stopped after the commit and the push, and had deployed nothing. No event, guest, table or plan was changed.
+
+### Deployment
+
+| Part | Result |
+| :--- | :--- |
+| **Preview** | A change set for `shaadi-seating-solver-dev` in `ap-south-1`. Seven direct changes, each only `Code/S3Key` of an existing function. Two roles, the HTTP API and the state machine were listed as well, but only because they refer to the functions: the proposed values and the live ones were the same. |
+| **Backend** | The reviewed change set ran at 02:28 IST (20:58 UTC on 19 December), with the result `UPDATE_COMPLETE`. The events of the stack name only the 7 functions: API, cleanup, and the five workflow tasks. Their code is the build of `a628ff6`. |
+| **Other resources** | All 28 resources have the same IDs. The settings of both roles, the API and the state machine were compared before and after: no difference. |
+| **Web app** | Deployment 3 of `shaadi-seating-dev-web`, 02:31 IST, status `SUCCEED`. All 11 files of the live site are identical to the build of `a628ff6`. |
+
+The functions also received a newer patch version of `nodejs24.x`. Their runtime setting is "Auto", so AWS chooses the latest one when a function is updated. The setting itself is unchanged.
+
+### Tests Executed
+
+| Test | Result |
+| :--- | :--- |
+| `npm run check` on `a628ff6`, on the development computer | 81 test files, 1356 tests passed, none skipped |
+| `npm run smoke:backend` (local) | 27 of 27 steps |
+| Read-only checks of the live site in Chrome, after the deployment (temporary script that blocks every write) | **24 of 24**, no error in the console, no failed request |
+| "Accessibility Capacity Stress Test" on the live site | 8 seats needed, 10 there; 2 wheelchair seats needed, 1 there; **0 warm seats needed** (before the deployment wrongly 1). `INFEASIBLE`, only because of the wheelchair seats. |
+| "Winter Grand Reception" with the active plan (`evt_01MA78P9JTBDC1VQW94DWT9W02`) | 400 of 400 confirmed guests seated at 48 tables, no guest and no seat twice, none of the seven rules broken |
+| The four events before and after the release: event, guests, families, relationships, tables, plans with seats, jobs, history | Identical, field by field |
+| Logs of the functions and the API since the deployment | No error, no warning |
+
+The feasibility check and the validation of a plan are `POST` requests, but they only read.
+
+### Not Run
+The end-to-end tests that write data or start optimizations (`npm run smoke:aws`, `npm run e2e:web`, `npm run test:dynamodb-aws`) were not repeated with this version. Their last results are from before the release audit. So the optimization workflow with the new code is tested locally, but not on AWS.
+
+### Documentation
+- [DEMO_SCRIPT.md](./DEMO_SCRIPT.md): the video now uses the existing demo event and stored results. It creates no event and starts no optimization. This replaces the earlier plan with a fresh event for each take.
+- [PROJECT_CONTEXT.md](./PROJECT_CONTEXT.md), [README.md](./README.md) and [SUBMISSION_WRITEUP.md](./SUBMISSION_WRITEUP.md): state of the release, the four events, and which results belong to which version. "Wedding of Ananya and Kabir" has three plans, not none.
+
+### Known Issues & Limitations
+- Two events have the same name. Only the ID tells the demo event from the one without a plan.
+- The limitations of the release audit that concern the app itself still apply. Its note about the old defects on the hosted site is settled.
+
+### Next Step
+The project owner records the video and submits the form.

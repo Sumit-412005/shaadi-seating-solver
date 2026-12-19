@@ -91,14 +91,15 @@ The same data and the same seed give the same plan. The result is a valid, good 
 
 ## Verified results
 
-Measured or tested on 19 December 2026. Sources and conditions are in [ARCHITECTURE.md](./ARCHITECTURE.md) and [DEVELOPMENT_LOG.md](./DEVELOPMENT_LOG.md).
+The audited version is online since 20 December 2026. The tests on the development computer and the read-only checks belong to this version. The other rows are from 19 December, before the final audit: those tests write data or start optimizations, and they were not repeated after the last deployment. The audit did not change the optimizer. Sources and conditions are in [ARCHITECTURE.md](./ARCHITECTURE.md) and [DEVELOPMENT_LOG.md](./DEVELOPMENT_LOG.md).
 
 | Check | Result |
 | :--- | :--- |
 | Automated tests on a development computer | 1,356 passed, in 81 files |
+| Read-only checks of the live site after the last deployment, 20 December | 24 of 24 |
 | Database tests against the real DynamoDB service | 110 passed |
 | End-to-end test of the deployed backend | 37 of 37 steps |
-| Browser test on the hosted site (Chrome) | 24 of 24 steps |
+| Complete browser test on the hosted site (Chrome) | 24 of 24 steps |
 | 400 guests, 48 tables, on AWS | 400 of 400 seated, no required rule broken |
 | Complete optimization on AWS, request to stored plan | median 1.2 s (11 jobs) |
 | Re-optimization on AWS after RSVP changes | median 0.8 s (12 jobs) |

@@ -41,7 +41,10 @@ Verified on 19 December 2026 with a generated wedding of 400 confirmed guests an
 - 400 of 400 guests seated on AWS, without breaking a required rule.
 - About 1.2 seconds from the request to the stored plan, and 0.8 seconds for a re-optimization (medians).
 - When a family of four confirms late, 399 or 400 of the other 400 guests keep their table.
-- 1,356 automated tests pass, plus 110 database tests against DynamoDB, 37 of 37 steps of the AWS test, and 24 of 24 steps of the browser test on the live site.
+- 1,356 automated tests pass on the development computer.
+- Also passed on AWS: 110 database tests against DynamoDB, 37 of 37 steps of the end-to-end test, and 24 of 24 steps of the browser test on the live site.
+
+A final audit followed, and the corrected version is online since 20 December. On this version, 24 of 24 read-only checks of the live site passed. The AWS tests above write data or start optimizations, and were not repeated after that deployment. The audit did not change the optimizer.
 
 ## Who it helps
 
