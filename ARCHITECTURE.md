@@ -399,7 +399,7 @@ Tailwind 4 is configured in `src/index.css` through its Vite plugin; there is no
  * @property {string} optimizerVersion   // semver of packages/optimizer
  * @property {Object} solverRun          // { seed, budget, iterations, terminationReason, computeMs, deterministic }
  * @property {Object} scoreBreakdown     // { total, components: { SP-01: s|null, ... }, weights }
- * @property {Object} validationSummary  // { isValid, violationCount, confirmedCount, seatedCount, validatedAtDataVersion }
+ * @property {Object} validationSummary  // { isValid, violationCount, confirmedCount, seatedCount, validatedAtDataVersion }; seatedCount: confirmed guests with a seat that exists
  * @property {Object|null} diffSummary   // { added, removed, moved, reseated, unchanged, unlockedDueToInvalidity, churnRate }
  * @property {number} version            // incremented by every manual adjustment (P1)
  * @property {string} createdAt
@@ -433,6 +433,8 @@ Tailwind 4 is configured in `src/index.css` through its Vite plugin; there is no
  * @property {Object} options            // { seed, weights, budget, preserveLocked, activateOnSuccess }
  * @property {string} status             // JOB_STATUS
  * @property {Object|null} feasibilityReport  // capped at 64 KB (lists truncated with totals)
+ * @property {number|null} inputDataVersion  // event.dataVersion that the report belongs to (ADR-010)
+ *   // null before the check, and in jobs that were stored before this field existed
  * @property {Object|null} diagnostics   // NO_SOLUTION_FOUND details, capped at 64 KB
  * @property {string|null} resultPlanId
  * @property {string|null} errorCode
@@ -996,7 +998,7 @@ sequenceDiagram
         API->>DDB: GetItem (strongly consistent)
     end
     SFN->>L1: {jobId,eventId}
-    L1->>DDB: job→VALIDATING; read dataVersion; load snapshot; IV + F1–F8; store report on job
+    L1->>DDB: job→VALIDATING; read dataVersion; load snapshot; IV + F1–F8; store report and its dataVersion on job
     L1-->>SFN: {check, inputDataVersion}
     alt check = FEASIBLE
         SFN->>L2: {jobId,eventId,inputDataVersion}
@@ -1056,6 +1058,8 @@ Client preview via `validateAdjustment` → `POST /adjustments { ..., planVersio
 | Delete the event (more than 1 500 records) | `3.05 ms` | `8.99 ms` | 6 | 63 |
 
 All plans were complete and without a violation (`FULL` score median `73.54`); at least `98.99%` of the unaffected guests kept their table. The process used at most `219 MiB`.
+
+Repeated on 2026-12-19 with the code after the release audit: `291.05 ms` for a `FULL` job, `49.26 ms` for an `INCREMENTAL` job and `63.19 ms` from the RSVP batch to the activated plan (medians), at most `213 MiB`. The numbers of reads and writes are the same.
 
 **On AWS**: the batches of an import or of a staged plan are written one after the other, so their 29 and 16 requests add up with DynamoDB's latency. A query of 440 guests fits one page of 1 MB.
 
@@ -1257,7 +1261,7 @@ Every service is paid by use; there is no EC2, NAT gateway, VPC or provisioned c
 
 > **Verification policy**: tests are reported as passing only after they have actually been executed against implemented code.
 >
-> As of M8, Layers 1–7, 9–12 and the local part of 13 are implemented and passing (`79` files, `1247` tests: domain `47`, validator `68`, optimizer `158`, persistence `378`, backend `383`, infra `126`, web `87`). Layer 10 also passes against DynamoDB in AWS (§13.4). The deployed part of Layer 13 passes too (§13.5). Layer 8 was run locally with `npm run bench:optimizer`. Layer 14 passes with the backend in AWS, with the app on this computer and on the hosted site (§13.6).
+> As of the release audit (2026-12-19), Layers 1–7, 9–12 and the local part of 13 are implemented and passing (`81` files, `1356` tests: domain `73`, validator `68`, optimizer `158`, persistence `378`, backend `413`, infra `126`, web `140`). The results on AWS are from before the audit: Layer 10 also passes against DynamoDB in AWS (§13.4). The deployed part of Layer 13 passes too (§13.5). Layer 8 was run locally with `npm run bench:optimizer`. Layer 14 passes with the backend in AWS, with the app on this computer and on the hosted site (§13.6).
 
 Installed: ESLint 10 (`eslint`, `@eslint/js`, `globals`), Vitest 5 (`vitest`), `fast-check` (`^5.0.1`), `aws-sdk-client-mock` (`^4.1.0`, M5), `jsonata` and `yaml` (M6, to run the state machine and read the template), React Testing Library with jsdom and Playwright (M7).
 
@@ -1288,8 +1292,8 @@ Optimizer test files (M4):
 | 8 | **400-guest benchmark** | Node script (`npm run bench:optimizer`) | Sample wedding, `FULL` and `INCREMENTAL`: median and p95 compute time over ≥ 5 seeds, iterations, score, `terminationReason`; record Node version and machine. Results are logged in `DEVELOPMENT_LOG.md` only when actually run; compared against `NFR-01`/`NFR-02` targets; used to set `OD-01` budgets. Repeat on the deployed Lambda in M6. | M4, M6 |
 | 9 | **Incremental RSVP** | Vitest | `AC-06` scenario; locked-invalid cases; newly confirmed wheelchair+warm guest requiring repair; surge above capacity → `INFEASIBLE`; churn metric correctness. | M4 |
 | 10 | **DynamoDB repository** | Vitest, fast-check, `aws-sdk-client-mock`; the actual DynamoDB service in M6 (§13.4) | One contract for the table port and all repositories, run on the in-memory table and on the DynamoDB adapter (real SDK client, fake HTTP endpoint): conditions, `409` mapping, transactions (all or nothing, ≤ 100 actions, no duplicate items), pages, snapshot consistency, staged plans (`STAGING → DRAFT → ACTIVE`, `ABANDONED` never activatable), import resume, purge. Property-based: both adapters answer random sequences of operations alike. Unit: the exact SDK requests, batch writer chunking, `UnprocessedItems` retry and backoff with an injected clock, failure reporting. | M5, M6 |
-| 11 | **Backend integration** | Vitest, fast-check (in-memory table, in-process workflow) | Every route with `401`, `403` and `404`; validation errors (`400`/`422`) that write nothing; batch RSVP atomicity (`AC-07`); import idempotency and resume (`AC-10`); activation checks (`AC-09`); tasks: repetition, outcome mapping, payload size (`AC-11`), failures during staging (`AC-08`). **Fault injection**: each single database call of an operation fails in turn, once before and once after it took effect; the result is always complete or unchanged, and never a false success. The planner's workflow from an empty event to a manual adjustment, also on the DynamoDB adapter. The 400-guest wedding. Property-based: random sequences of requests keep the event consistent. Local server over HTTP. | M5 |
-| 12 | **Frontend component** | Vitest + RTL, jsdom | The whole app, rendered against the real backend code in one process; only the network and Cognito are replaced. Sign-in, new password, end of a session, overview, search and filters, adding guests and tables, importing files, optimization with polling, an impossible event, a lost connection, late RSVPs with `PlanDiff`, an edit conflict, outdated plans, locks, refused moves, history. Unit: API client (every error status, retries, renewed token), Cognito errors, pure functions, content security policy. Elements are found by role and label. | M7 |
+| 11 | **Backend integration** | Vitest, fast-check (in-memory table, in-process workflow) | Every route with `401`, `403` and `404`; validation errors (`400`/`422`) that write nothing; every value of every request body replaced by 14 other kinds of values, which must never lead to `500`; batch RSVP atomicity (`AC-07`); import idempotency and resume (`AC-10`); activation checks (`AC-09`); tasks: repetition, outcome mapping, payload size (`AC-11`), failures during staging (`AC-08`). **Fault injection**: each single database call of an operation fails in turn, once before and once after it took effect; the result is always complete or unchanged, and never a false success. The planner's workflow from an empty event to a manual adjustment, also on the DynamoDB adapter. The 400-guest wedding. Property-based: random sequences of requests keep the event consistent. Local server over HTTP. | M5 |
+| 12 | **Frontend component** | Vitest + RTL, jsdom | The whole app, rendered against the real backend code in one process; only the network and Cognito are replaced. Sign-in, new password, end of a session, overview, search and filters, adding guests and tables, importing files, optimization with polling, an impossible event, a lost connection, late RSVPs with `PlanDiff`, an edit conflict, outdated plans, locks, refused moves, history. Changes that were stored although their answer or the new data got lost, changes by somebody else on every screen, and answers about older data (`freshness.test.jsx`). Unit: API client (every error status, retries, renewed token, uncertain changes), Cognito errors, pure functions, content security policy. Elements are found by role and label. Every test also fails if React reports a mistake, such as two list entries with the same key. | M7 |
 | 13 | **AWS integration** | Local: Vitest (`infra/test`), SAM CLI, IAM Access Analyzer. Deployed: `npm run smoke:aws` | Local: template rules (data protection, routes, roles, boundary, retention, tags), the state machine against the local runner, the bundles as Lambda loads them, the whole application on replaced services, the identity check. Deployed: `sam validate --lint`; authenticated CRUD; import sample wedding; run optimization end-to-end through Step Functions; verify terminal status, DynamoDB items, CloudWatch logs; deliberately infeasible event → `INFEASIBLE`; measure deployed timings. | M6 |
 | 14 | **End-to-end** | Playwright with Chrome (`npm run e2e:web`) | Sign in → create event → load sample wedding → optimize → dashboard shows 400 seated → confirm a late family → incremental re-optimize → activate → verify diff (§13.6). This flow is also the demo-video script (`DR-03`). | M7 |
 
@@ -1311,7 +1315,7 @@ The seating depends on the entity IDs, because the optimizer sorts its input by 
 - `createTestBackend` (`packages/backend/test/helpers/backend.js`) injects `createTestIds()`: the ID generator of production, with a fixed time and a counter instead of random bits. The n-th ID of a test is the same in every run and on every computer. IDs of imported records follow from the event ID, so they are fixed too.
 - Every test backend has its own generator, clock and table. Nothing is shared between tests, so their order does not matter.
 - Records that a test stores directly take their ID from `backend.newId`.
-- The property test draws the seed of its IDs from `fast-check`. So it still sees many different seatings, and a failure can be repeated with the printed input.
+- The property test draws the seed of its IDs from `fast-check`. So it still sees many different seatings, and a failure can be repeated with the printed input. Two fixed sequences of requests come first. They reach every outcome that the test must have seen, whatever seats the optimizer chooses; random sequences alone missed the rarest one now and then.
 - **Production is unchanged**: without an injected generator, `createIdGenerator` uses the current time and `crypto.getRandomValues`.
 
 `packages/backend/test/unit/reproducibleTests.test.js` checks all of this. The other packages already used fixed IDs. Request IDs stay random; they are not stored.
@@ -1372,7 +1376,7 @@ The seating depends on the entity IDs, because the optimizer sorts its input by 
 7. **ADR-007 — AWS SAM for IaC.** Concise serverless definitions, esbuild bundling, `sam local`.
 8. **ADR-008 — Staged plan persistence; references-only workflow payloads** *(new)*. Plans are written as `STAGING`, verified complete and valid, then marked `DRAFT`; only `DRAFT`/`ARCHIVED` plans can be activated, via a conditional transaction. Large data never passes through Step Functions (256 KiB limit).
 9. **ADR-009 — Iteration-based search budgets with a separate safety timeout** *(new)*. Deterministic results under identical inputs; the wall-clock safety timeout is a non-deterministic backstop whose use is recorded.
-10. **ADR-010 — Event `dataVersion` for stale-plan detection** *(new)*. One monotonically increasing counter per event, bumped atomically with every seating-input change, recorded on each plan; activation re-validates and conditions on it.
+10. **ADR-010 — Event `dataVersion` for stale-plan detection** *(new)*. One monotonically increasing counter per event, bumped atomically with every seating-input change, recorded on each plan; activation re-validates and conditions on it. Since the release audit (2026-12-19), each job also records the version that its feasibility report belongs to, so that an old `INFEASIBLE` is not shown as the state of the event.
 11. **ADR-011 — Deterministic, create-only bulk import** *(new)*. IDs derived from `externalId` prevent duplicates despite non-atomic `BatchWriteItem`; existing entities are skipped; imports are resumable by `importId`.
 12. **ADR-012 — Incremental scoring in the optimizer, registry-confirmed moves** *(M4)*.
     - **Decision**: soft-preference deltas live in `optimizer/src/state.js` rather than as validator `delta(state, move)` methods. Every search move passes a fast index-based pre-screen **and** the validator's `checkMove` registry before it is applied.
@@ -1489,9 +1493,11 @@ React 19, Vite, Tailwind CSS 4, React Router, JavaScript ESM. The app uses `@sha
 
 1. The app signs in directly at Cognito with SRP. The API gets the access token as a bearer token.
 2. After a `401`, the client renews the token once and repeats the request. If that fails too, the app shows the sign-in page with a reason, and returns to the same address afterwards.
-3. `429` is repeated up to twice. Reading is also repeated after `502`, `503`, `504` or a lost connection. Writing is not, because the first attempt may have been successful.
-4. `409` means that somebody else was faster: the app loads the current data and keeps what the user has entered or chosen. `422` shows the reasons of the backend.
-5. A running job is read every 1.5 seconds until it has ended, also after a reload and on every screen of the event. The app shows the state that the backend reports and the time that has passed, never a percentage.
+3. `429` is repeated up to twice. Reading is also repeated after `502`, `503`, `504` or a lost connection; the feasibility check and the validation of a plan count as reading. Writing is not repeated, because the first attempt may have been successful.
+4. **A lost answer is not a refusal.** After a change without an answer, with an error of the gateway, with `INTERNAL_ERROR` or with an unreadable answer, nobody knows whether it was stored (`ApiError.isUncertain`). The app then says exactly this instead of "not saved", and loads the data again, so that the planner can look before a second attempt. Every other error of the backend means for sure that nothing was changed.
+5. `409` means that somebody else was faster: the app loads the current data and keeps what the user has entered or chosen. `422` shows the reasons of the backend.
+6. After a change, the app loads the affected parts again. If this fails, the change still counts as saved, and a notice with "Try again" says that the page may show older data. Answers are numbered, so a slow old one never replaces newer data.
+7. A running job is read every 1.5 seconds until it has ended, also after a reload and on every screen of the event. The app shows the state that the backend reports and the time that has passed, never a percentage. Then it loads all data of the event, because the job may have seated guests whom this page does not know yet.
 
 ### 16.4 What the Backend Decides
 
@@ -1500,11 +1506,19 @@ React 19, Vite, Tailwind CSS 4, React Router, JavaScript ESM. The app uses `@sha
 - An outdated but valid plan needs a second confirmation (`acceptStale`, `ADR-018`). An invalid one cannot be activated.
 - The differences after a re-optimization are the stored `PlanDiff`.
 - A manual move is previewed with `validateAdjustment`. The preview does not block the button; the API has the last word.
+- A job without a plan, and a feasibility check, speak about one data version (`inputDataVersion`). After the next change of the event, the app shows neither their numbers nor their reasons, only that there was such a result. Jobs without this field count as old.
+- The checks leave out the locked seats of the active plan and their guests. The app says so next to the numbers, and that unlocking may help if there is no plan.
+- Seats that a deleted or smaller table has lost belong to nobody. Their guests are shown as waiting for a seat until the next optimization. Guests who are no longer coming keep their seat in the stored plan until then, but do not count as seated.
+- Messages of the backend name guests, tables and families by their IDs. The app replaces them with the names that it has loaded. An ID that it does not know stays, for example the ID of a deleted table.
 
 ### 16.5 Limitations
 
 - No screens for deleting an event (the API can), signing up or resetting a password.
 - Only JSON files can be imported. CSV files cannot (`P1`).
 - The tables are in a list of drawings, not on a map of the room (`P2`).
-- Changes by other people appear after a reload, or when a conflict shows them.
+- Changes by other people appear after a reload, an optimization or a feasibility check, or when a conflict shows them. They are never overwritten, because every change names the version that it starts from.
+- Creating a single record is not idempotent. If the answer gets lost, the app says that the result is not certain, and the planner has to look.
+- The import buttons are there only while an event has no guests. After an import that stored only a part, they are gone when the page is loaded again. The API can continue the import (§5.7).
+- The result of a re-optimization appears below the RSVPs only while that page stays open. Afterwards it is on the pages Optimize and History.
+- While an outdated plan breaks a rule, seats can be locked, but guests can be moved by hand only if the move repairs the plan completely (§10.3).
 - No formal accessibility audit. Tested: use of labels and roles, one phone width. Browser tests run in Chrome only.

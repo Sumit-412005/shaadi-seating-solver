@@ -103,6 +103,37 @@ const ADJUSTMENTS = new Set(['move', 'swap', 'lock']);
 /** Requests that came through, by kind and status, to prove that the sequences reach what they are meant to test. */
 const seen = new Map();
 
+const range = (length) => Array.from({ length }, (_, i) => i);
+
+/**
+ * Sequences that reach every outcome that the test below asks for, whatever seats the optimizer chooses. Random
+ * sequences alone are not enough: now and then, none of them made the event infeasible.
+ */
+const FIXED_SEQUENCES = [
+  // Only one guest has needs, so one of these two can take a free seat, and can swap with somebody.
+  [
+    0,
+    [
+      ...range(2).flatMap((seat) => range(3).flatMap((table) => range(6).map((i) => ({ kind: 'move', plan: 0, seat, table, seatNumber: i + 1 })))),
+      ...range(2).flatMap((seatA) => range(10).map((seatB) => ({ kind: 'swap', plan: 0, seatA, seatB }))),
+      { kind: 'lock', plan: 0, seat: 0 },
+    ],
+  ],
+  // One of the two plans is the draft. Somebody sits at one of the tables. At the end, three seats are left.
+  [
+    1,
+    [
+      { kind: 'updateGuest', guest: 0, changes: { rsvpStatus: 'PENDING' } },
+      { kind: 'rsvpBatch', guests: [0, 1, 2], status: 'CONFIRMED' },
+      { kind: 'runJob', path: 'optimize', seed: 0, activateOnSuccess: false },
+      ...range(2).map((plan) => ({ kind: 'activate', plan, acceptStale: true, restoreArchived: false })),
+      ...range(3).map((table) => ({ kind: 'removeTable', table, force: false })),
+      ...range(3).map((table) => ({ kind: 'updateTable', table, changes: { capacity: 1, wheelchairSlots: 0 } })),
+      { kind: 'runJob', path: 'reoptimize', seed: 0, activateOnSuccess: true },
+    ],
+  ],
+];
+
 function expectCorrect(request, response, before, after) {
   const label = JSON.stringify({ request, status: response.status, error: response.body?.error });
   const isDone = response.status < 300;
@@ -174,7 +205,7 @@ test('any sequence of requests keeps the event consistent', async () => {
         state = next;
       }
     }),
-    { numRuns: 60 },
+    { numRuns: FIXED_SEQUENCES.length + 60, examples: FIXED_SEQUENCES },
   );
   // The sequences are only worth something if they get far enough.
   for (const outcome of ['updateGuest done', 'rsvpBatch done', 'runJob SUCCEEDED', 'runJob INFEASIBLE', 'activate done', 'move done', 'move HARD_CONSTRAINT_VIOLATION', 'swap done', 'lock done', 'updateTable done', 'removeTable TABLE_IN_ACTIVE_PLAN']) {

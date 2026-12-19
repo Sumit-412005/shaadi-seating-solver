@@ -37,6 +37,12 @@ describe('the overview', () => {
     expect(screen.getByText('1 confirmed guest has no seat, and 1 seat is held for guests who are not coming. Re-optimize to update the plan.')).toBeInTheDocument();
     expect(screen.getByText('Verified for older data')).toBeInTheDocument();
     expect(screen.queryByText('All met')).not.toBeInTheDocument();
+    // The guest who has declined still has a seat in the plan, but does not count as seated.
+    expect(['Confirmed', 'Seated', 'Seated guests', 'Without a seat'].map(tile)).toEqual(['10', '9', '9', '1']);
+    await first.user.click(screen.getByRole('link', { name: /Result and explanations/ }));
+    expect(await screen.findByText(/^9 of 10 confirmed guests seated\./)).toBeInTheDocument();
+    await first.user.click(screen.getByRole('link', { name: 'Seating plan' }));
+    expect(await screen.findByText(/^9 guests at 3 tables, 8 free seats\./)).toBeInTheDocument();
   });
 
   test('a new event can be filled with the sample wedding', async () => {
@@ -62,6 +68,14 @@ describe('the overview', () => {
     await user.upload(input, new File([JSON.stringify(document)], 'guests.json', { type: 'application/json' }));
     await waitFor(() => expect(tile('Confirmed')).toBe('1'));
   });
+});
+
+test('every event is listed, although the backend sends at most 100 at once', async () => {
+  for (let n = 1; n <= 104; n++) await world.must(201, 'POST', '/events', { name: `Event ${n}`, eventDate: '2026-12-20' });
+  renderApp();
+  await heading('Your events');
+  expect(await screen.findByRole('link', { name: /Winter wedding/ })).toBeInTheDocument();
+  expect(screen.getAllByRole('listitem')).toHaveLength(105);
 });
 
 describe('an answer that does not come', () => {
@@ -105,6 +119,12 @@ describe('the guests', () => {
     const { user } = renderApp({ path: `${world.event}/guests?search=nobody` });
     expect(await screen.findByText('No guest fits these filters')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Clear the filters' }));
+    expect(rows()).toHaveLength(13);
+  });
+
+  test('a filter that does not exist shows everybody', async () => {
+    renderApp({ path: `${world.event}/guests?need=SOMETHING&sort=SOMETHING` });
+    await heading('Guests');
     expect(rows()).toHaveLength(13);
   });
 

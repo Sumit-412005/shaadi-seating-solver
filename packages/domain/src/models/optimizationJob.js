@@ -17,6 +17,7 @@ import { generateId } from '../ids.js';
  * @property {{ seed: number, weights: Record<string, number>, budget: object, preserveLocked: boolean, activateOnSuccess: boolean }} options
  * @property {string} status
  * @property {object|null} feasibilityReport
+ * @property {number|null} inputDataVersion  `dataVersion` of the event that the report belongs to. A later change of the event can make the result outdated.
  * @property {object|null} diagnostics
  * @property {string|null} resultPlanId
  * @property {string|null} errorCode
@@ -52,6 +53,7 @@ export function createOptimizationJob(input) {
     },
     status: input.status ?? JOB_STATUS.QUEUED,
     feasibilityReport: input.feasibilityReport ?? null,
+    inputDataVersion: input.inputDataVersion ?? null,
     diagnostics: input.diagnostics ?? null,
     resultPlanId: input.resultPlanId ?? null,
     errorCode: input.errorCode ?? null,

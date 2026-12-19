@@ -24,34 +24,56 @@ export const initialsOf = (guest) =>
  * @param {{ guests: Array<object>, families: Array<object>, tables: Array<object>, relationships: Array<object>, assignments: Array<object>|null }} data
  */
 export function buildSeatingView({ guests, families, tables, relationships, assignments }) {
-  const seats = assignments ?? [];
+  const tableById = byId(tables);
+  // After the plan was made, a table can have been deleted or made smaller. Nobody has the seats that it lost.
+  const seats = (assignments ?? []).filter(({ tableId, seatNumber }) => seatNumber <= (tableById.get(tableId)?.capacity ?? 0));
   const guestById = byId(guests);
   const seatOf = seatsByGuest(seats);
   const seatsAt = new Map(tables.map((table) => [table.id, new Map()]));
-  for (const seat of seats) seatsAt.get(seat.tableId)?.set(seat.seatNumber, seat);
+  for (const seat of seats) seatsAt.get(seat.tableId).set(seat.seatNumber, seat);
   const { conflictsByGuest, friendsByGuest } = buildRelationshipIndexes(relationships);
   const isComing = (guest) => guest?.rsvpStatus === RSVP_STATUS.CONFIRMED;
+  const coming = guests.filter(isComing);
   const capacity = tables.reduce((sum, table) => sum + table.capacity, 0);
   return {
     guestById,
     familyById: byId(families),
-    tableById: byId(tables),
+    tableById,
     seatOf,
     seatsAt,
     conflictsByGuest,
     friendsByGuest,
     sortedTables: tables.toSorted((a, b) => compareText(a.label, b.label)),
-    /** Confirmed guests for whom the plan has no seat. */
-    unseatedGuests: guests.filter((guest) => isComing(guest) && !seatOf.has(guest.id)),
+    /** Confirmed guests who have a seat in the plan, and those for whom it has none. */
+    seatedGuests: coming.filter((guest) => seatOf.has(guest.id)),
+    unseatedGuests: coming.filter((guest) => !seatOf.has(guest.id)),
     /** Seats that the plan still holds for guests who are not coming. */
     seatsToRelease: seats.filter((seat) => !isComing(guestById.get(seat.guestId))),
     capacity,
+    /** Seats that are taken, also by guests who are not coming. */
     assigned: seats.length,
     available: capacity - seats.length,
   };
 }
 
 /** @typedef {ReturnType<typeof buildSeatingView>} SeatingView */
+
+/**
+ * A message of the backend, which names guests, tables and families by their IDs, with the names that the planner
+ * knows. An ID that is not on this page stays as it is.
+ * @param {string} text
+ * @param {SeatingView} view
+ */
+export const withNames = (text, { guestById, tableById, familyById }) =>
+  text.replace(/\b(?:gst|tbl|fam)_\w+/g, (id) => (guestById.has(id) ? guestName(guestById.get(id)) : (tableById.get(id)?.label ?? familyById.get(id)?.name ?? id)));
+
+/** A name for a new table that no table has yet. "Table 4" and "Table 04" count as the same. */
+export function suggestTableLabel(tables) {
+  for (let number = tables.length + 1; ; number++) {
+    const label = `Table ${String(number).padStart(2, '0')}`;
+    if (!tables.some((table) => compareText(table.label, label) === 0)) return label;
+  }
+}
 
 /** @param {Array<object>|null} assignments */
 export const seatsByGuest = (assignments) => new Map((assignments ?? []).map((seat) => [seat.guestId, seat]));
@@ -88,24 +110,27 @@ export const NEED = Object.freeze({ WHEELCHAIR: 'WHEELCHAIR', WARM: 'WARM', PREF
 export const SEATED = Object.freeze({ YES: 'YES', NO: 'NO' });
 export const NO_FAMILY = 'none';
 
-const HAS_NEED = {
-  [NEED.WHEELCHAIR]: (guest) => guest.requiresWheelchair,
-  [NEED.WARM]: (guest) => guest.requiresWarmSeating,
-  [NEED.PREFERS_WARM]: (guest) => guest.preferredZone === TABLE_ZONE.WARM,
-  [NEED.CONFLICT]: (guest, view) => view.conflictsByGuest.has(guest.id),
-};
+const HAS_NEED = new Map([
+  [NEED.WHEELCHAIR, (guest) => guest.requiresWheelchair],
+  [NEED.WARM, (guest) => guest.requiresWarmSeating],
+  [NEED.PREFERS_WARM, (guest) => guest.preferredZone === TABLE_ZONE.WARM],
+  [NEED.CONFLICT, (guest, view) => view.conflictsByGuest.has(guest.id)],
+]);
 
 /** Guests without a family or a seat come last. */
 const LAST = '\uFFFF';
 
-const SORT = {
-  name: (guest) => [guestName(guest), ''],
-  family: (guest, view) => [view.familyById.get(guest.familyId)?.name ?? LAST, guestName(guest)],
-  table: (guest, view) => {
-    const seat = view.seatOf.get(guest.id);
-    return seat ? [view.tableById.get(seat.tableId)?.label ?? LAST, String(seat.seatNumber)] : [LAST, guestName(guest)];
-  },
-};
+const sortByName = (guest) => [guestName(guest), ''];
+const SORT = new Map([
+  ['family', (guest, view) => [view.familyById.get(guest.familyId)?.name ?? LAST, guestName(guest)]],
+  [
+    'table',
+    (guest, view) => {
+      const seat = view.seatOf.get(guest.id);
+      return seat ? [view.tableById.get(seat.tableId).label, String(seat.seatNumber)] : [LAST, guestName(guest)];
+    },
+  ],
+]);
 
 /** Whether every word of the search is in the name of the guest or of the family. */
 const matchesSearch = (words, guest, view) => {
@@ -116,21 +141,23 @@ const matchesSearch = (words, guest, view) => {
 const wordsOf = (search) => search.toLocaleLowerCase().split(/\s+/).filter(Boolean);
 
 /**
+ * The filters come from the address of the page, so they can have any value. A need or an order that does not exist is ignored.
  * @param {Array<object>} guests
  * @param {SeatingView} view
  * @param {{ search?: string, rsvp?: string, familyId?: string, need?: string, seated?: string, sort?: string }} filters
  */
-export function filterGuests(guests, view, { search = '', rsvp, familyId, need, seated, sort = 'name' } = {}) {
+export function filterGuests(guests, view, { search = '', rsvp, familyId, need, seated, sort } = {}) {
   const words = wordsOf(search);
+  const hasNeed = HAS_NEED.get(need);
   const found = guests.filter(
     (guest) =>
       (!rsvp || guest.rsvpStatus === rsvp) &&
       (!familyId || (guest.familyId ?? NO_FAMILY) === familyId) &&
-      (!need || HAS_NEED[need](guest, view)) &&
+      (!hasNeed || hasNeed(guest, view)) &&
       (!seated || view.seatOf.has(guest.id) === (seated === SEATED.YES)) &&
       matchesSearch(words, guest, view),
   );
-  const keyOf = SORT[sort] ?? SORT.name;
+  const keyOf = SORT.get(sort) ?? sortByName;
   const keys = new Map(found.map((guest) => [guest.id, keyOf(guest, view)]));
   const compareKeys = (x, y) => (x === y ? 0 : x === LAST ? 1 : y === LAST ? -1 : compareText(x, y));
   return found.sort((a, b) => {

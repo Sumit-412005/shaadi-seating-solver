@@ -1,5 +1,15 @@
 import { createHash } from 'node:crypto';
-import { DOMAIN_LIMITS, ENTITY_TYPE, FRIEND_PRIORITY, ID_PREFIX, InputValidationError, RELATION_TYPE, generateImportId, isValidEntityId } from '@shaadi/domain';
+import {
+  DOMAIN_LIMITS,
+  ENTITY_TYPE,
+  FRIEND_PRIORITY,
+  ID_PREFIX,
+  InputValidationError,
+  RELATION_TYPE,
+  generateImportId,
+  isNonEmptyBoundedString,
+  isValidEntityId,
+} from '@shaadi/domain';
 import { MAX_LISTED_ROWS } from '../config.js';
 import { FAMILY_KIND, GUEST_KIND, RELATIONSHIP_KIND, TABLE_KIND } from './entityKinds.js';
 import { isObject, pick, unknownFieldIssues } from './fields.js';
@@ -54,7 +64,7 @@ const canonicalJson = (value) =>
 /** Fingerprint of an import document, without its ID. */
 export const hashImportDocument = ({ importId: _importId, ...content }) => createHash('sha256').update(canonicalJson(content)).digest('hex');
 
-const isExternalId = (value) => typeof value === 'string' && value.trim() !== '' && value.length <= DOMAIN_LIMITS.MAX_EXTERNAL_ID_LENGTH;
+const isExternalId = (value) => isNonEmptyBoundedString(value, DOMAIN_LIMITS.MAX_EXTERNAL_ID_LENGTH);
 
 /**
  * Check a whole import document and turn its rows into entities. Every row must be valid, and every
@@ -137,7 +147,7 @@ export function parseImportDocument(document, { event, existing, now }) {
   const knownGuests = knownIds('guests', guests);
   const seenPairs = new Set();
   const relationships = rowsOf('relationships').flatMap(({ values, index }) => {
-    const externalId = `${values.guestExternalIdA} / ${values.guestExternalIdB}`;
+    const externalId = [values.guestExternalIdA, values.guestExternalIdB].map((id) => (isExternalId(id) ? id : '?')).join(' / ');
     const report = reporter('relationships', index, externalId);
     const [guestIdA, guestIdB] = ['guestExternalIdA', 'guestExternalIdB'].map((field) => resolve(ENTITY_TYPE.GUEST, knownGuests, values[field], field, 'UNKNOWN_GUEST_REFERENCE', report));
     if (!guestIdA || !guestIdB) return [];

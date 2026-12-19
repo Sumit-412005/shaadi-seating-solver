@@ -76,8 +76,9 @@ export function createOptimizationWorkflow({ repositories, optimizer, planReview
       await jobs.advance(eventId, jobId, { from: [QUEUED, VALIDATING], to: VALIDATING, changes: { timings }, now: now() });
       const { snapshot, baselineAssignments = [] } = await loadInput(job);
       const report = checkFeasibility({ snapshot, baselineAssignments: job.options.preserveLocked ? baselineAssignments : [] });
-      await jobs.advance(eventId, jobId, { from: [VALIDATING], to: VALIDATING, changes: { feasibilityReport: capReport(report) }, now: now() });
-      return { check: report.outcome, inputDataVersion: snapshot.event.dataVersion };
+      const inputDataVersion = snapshot.event.dataVersion;
+      await jobs.advance(eventId, jobId, { from: [VALIDATING], to: VALIDATING, changes: { feasibilityReport: capReport(report), inputDataVersion }, now: now() });
+      return { check: report.outcome, inputDataVersion };
     },
 
     /**
@@ -107,6 +108,7 @@ export function createOptimizationWorkflow({ repositories, optimizer, planReview
         to: RUNNING,
         changes: {
           feasibilityReport: capReport(result.feasibility),
+          inputDataVersion: snapshot.event.dataVersion,
           // Warnings name, for example, the locks that had to be opened because they are no longer valid.
           diagnostics: result.diagnostics || result.warnings.length > 0 ? capReport({ ...result.diagnostics, warnings: result.warnings }) : null,
           timings: { ...job.timings, computeMs: Math.round(computeMs) },

@@ -6,16 +6,22 @@ import { eventNotFound } from './eventAccess.js';
 export const storedScore = ({ total, components, weights }) => ({ total, components, weights });
 
 /**
- * `SeatingPlan.validationSummary` for a validation against this snapshot.
+ * `SeatingPlan.validationSummary` for a validation against this snapshot. Only a confirmed guest with a seat that
+ * exists counts as seated. The plan can still hold seats for guests who have declined, or at a table that is gone.
  * @param {{ snapshot: import('../ports.js').Snapshot, assignments: Array<object>, violations: Array<object> }} validation
  */
-export const validationSummaryOf = ({ snapshot, assignments, violations }) => ({
-  isValid: violations.length === 0,
-  violationCount: violations.length,
-  confirmedCount: getConfirmedGuests(snapshot.guests).length,
-  seatedCount: assignments.length,
-  validatedAtDataVersion: snapshot.event.dataVersion,
-});
+export function validationSummaryOf({ snapshot, assignments, violations }) {
+  const capacityOf = new Map(snapshot.tables.map(({ id, capacity }) => [id, capacity]));
+  const withSeat = new Set(assignments.filter(({ tableId, seatNumber }) => seatNumber <= (capacityOf.get(tableId) ?? 0)).map(({ guestId }) => guestId));
+  const confirmed = getConfirmedGuests(snapshot.guests);
+  return {
+    isValid: violations.length === 0,
+    violationCount: violations.length,
+    confirmedCount: confirmed.length,
+    seatedCount: confirmed.filter(({ id }) => withSeat.has(id)).length,
+    validatedAtDataVersion: snapshot.event.dataVersion,
+  };
+}
 
 /**
  * Compare stored plans with the current event data. Verification, activation, the validation endpoint and

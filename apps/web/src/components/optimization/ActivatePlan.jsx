@@ -9,17 +9,20 @@ import { Alert, ErrorAlert } from '../ui/Feedback.jsx';
 /**
  * Make a plan the active one. The backend checks it again and refuses a plan that breaks a rule. A plan that
  * is older than the guest list but still valid needs a second, explicit decision (`ADR-018`).
- * @param {{ plan: object, onActivated?: () => void }} props
+ * @param {{ plan: object, onAnswered: () => void }} props  `onAnswered` loads the plan again. After a refusal too, because it may have another version now.
  */
-export function ActivatePlan({ plan, onActivated }) {
+export function ActivatePlan({ plan, onAnswered }) {
   const { eventId, refresh } = useEventData();
   const api = useApi();
   const notify = useNotify();
   const activate = useAction(async ({ acceptStale = false } = {}) => {
-    await api.activatePlan(eventId, plan.id, { planVersion: plan.version, ...(acceptStale ? { acceptStale } : {}), ...(plan.status === 'ARCHIVED' ? { restoreArchived: true } : {}) });
-    await refresh(['event', 'summary']);
-    notify(`Plan ${plan.planNumber} is now the active plan.`);
-    onActivated?.();
+    try {
+      await api.activatePlan(eventId, plan.id, { planVersion: plan.version, ...(acceptStale ? { acceptStale } : {}), ...(plan.status === 'ARCHIVED' ? { restoreArchived: true } : {}) });
+      notify(`Plan ${plan.planNumber} is now the active plan.`);
+    } finally {
+      await refresh(['event', 'summary']);
+      onAnswered();
+    }
   });
 
   if (plan.status === 'ACTIVE') return <Alert tone="good" title="This is the active plan" />;

@@ -19,7 +19,16 @@ export function EventsPage() {
   const { user, signOut } = useAuth();
   const [isCreating, setIsCreating] = useState(false);
   const load = useCallback((signal) => api.listEvents({ signal }), [api]);
-  const { data, error, isLoading, reload } = useLoad(load);
+  const { data: events, error, isLoading, reload } = useLoad(load);
+  const create = async (values) => {
+    try {
+      navigate(`/events/${(await api.createEvent(values)).id}`);
+    } catch (problem) {
+      // If only the answer got lost, the event is in the list.
+      reload();
+      throw problem;
+    }
+  };
   return (
     <div className="min-h-dvh">
       <header className="bg-brand-900 text-white">
@@ -41,13 +50,13 @@ export function EventsPage() {
         </PageHeader>
         <ErrorAlert error={error} title="Your events could not be loaded." onRetry={reload} />
         {isLoading && <Loading />}
-        {data?.events.length === 0 && (
+        {events?.length === 0 && (
           <Card>
             <EmptyState icon={CalendarHeart} title="You have no events yet" action={<Button onClick={() => setIsCreating(true)}>Create your first event</Button>} />
           </Card>
         )}
         <ul className="grid gap-4 sm:grid-cols-2">
-          {data?.events.map((event) => (
+          {events?.map((event) => (
             <li key={event.id}>
               <Link to={`/events/${event.id}`} className="flex h-full flex-col gap-1 rounded-2xl border border-line bg-surface p-5 transition-shadow hover:border-brand-600 hover:shadow-md">
                 <span className="font-display text-xl">{event.name}</span>
@@ -59,7 +68,7 @@ export function EventsPage() {
           ))}
         </ul>
       </main>
-      {isCreating && <EventForm onSave={async (values) => navigate(`/events/${(await api.createEvent(values)).id}`)} onClose={() => setIsCreating(false)} />}
+      {isCreating && <EventForm onSave={create} onClose={() => setIsCreating(false)} />}
     </div>
   );
 }

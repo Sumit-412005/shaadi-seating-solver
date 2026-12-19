@@ -1,4 +1,4 @@
-import { DOMAIN_LIMITS, OPTIMIZATION_MODE } from '@shaadi/domain';
+import { DOMAIN_LIMITS, OPTIMIZATION_MODE, isNonEmptyBoundedString, isOptionalBoundedString } from '@shaadi/domain';
 import { assertNoIssues, isObject, pick, unknownFieldIssues, versionIssues } from './fields.js';
 import { budgetIssues, clampBudget, seedIssues, weightIssues } from './optimizerInput.js';
 
@@ -37,13 +37,13 @@ const { MAX_NAME_LENGTH, TABLE_MIN_CAPACITY, TABLE_MAX_CAPACITY } = DOMAIN_LIMIT
 /** Checks per field; they only run for fields that the input has. */
 const CHECKS = Object.freeze({
   name: (value) =>
-    typeof value === 'string' && value.trim() !== '' && value.length <= MAX_NAME_LENGTH
+    isNonEmptyBoundedString(value, MAX_NAME_LENGTH)
       ? []
       : [{ code: 'INVALID_STRING', field: 'name', message: `The event needs a name of at most ${MAX_NAME_LENGTH} characters.` }],
   eventDate: (value) =>
     isCalendarDate(value) ? [] : [{ code: 'INVALID_DATE', field: 'eventDate', message: 'The event date must be a calendar date in the form YYYY-MM-DD.' }],
   venueName: (value) =>
-    typeof value === 'string' && value.length <= MAX_NAME_LENGTH
+    typeof value === 'string' && isOptionalBoundedString(value, MAX_NAME_LENGTH)
       ? []
       : [{ code: 'INVALID_STRING', field: 'venueName', message: `The venue name must be a text of at most ${MAX_NAME_LENGTH} characters.` }],
   defaultTableCapacity: (value) =>

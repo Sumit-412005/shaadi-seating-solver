@@ -6,7 +6,7 @@ const MAX_RETRIES = 2;
 const RETRY_DELAY_MS = 600;
 
 /** Answers that may be different a moment later. Only reading can be repeated after a server error. */
-const isWorthRepeating = (method, status) => status === 429 || (method === 'GET' && [0, 502, 503, 504].includes(status));
+const isWorthRepeating = (isRead, status) => status === 429 || (isRead && [0, 502, 503, 504].includes(status));
 
 const FALLBACK_TEXT = Object.freeze({
   0: 'The server cannot be reached. Check your connection and try again.',
@@ -19,17 +19,22 @@ const FALLBACK_TEXT = Object.freeze({
   422: 'Some of the values are not valid.',
   429: 'Too many requests at once. Wait a moment and try again.',
 });
+const LOOK_FIRST = 'Look whether the change is there before you try again.';
 
-/** A request that failed. `status` is 0 if there was no answer. */
+/**
+ * A request that failed. `status` is 0 if there was no answer. `isUncertain` says that the request was meant to
+ * change something, and that the change may have been stored before the answer got lost.
+ */
 export class ApiError extends Error {
-  /** @param {{ status: number, code?: string, message?: string, details?: unknown, requestId?: string, cause?: unknown }} options */
-  constructor({ status, code = 'UNKNOWN', message, details = null, requestId = null, cause }) {
+  /** @param {{ status: number, code?: string, message?: string, details?: unknown, requestId?: string, isUncertain?: boolean, cause?: unknown }} options */
+  constructor({ status, code = 'UNKNOWN', message, details = null, requestId = null, isUncertain = false, cause }) {
     super(message || FALLBACK_TEXT[status] || 'Something went wrong on the server. Try again.', { cause });
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
     this.details = details;
     this.requestId = requestId;
+    this.isUncertain = isUncertain;
   }
 }
 
@@ -45,9 +50,12 @@ const addressOf = (baseUrl, path, query = {}) => {
 };
 
 /** The error of an answer. API Gateway has answers of its own, without the envelope of the backend. */
-function errorOf(status, body) {
+function errorOf({ status, body }, isRead) {
+  if (status === 0) return new ApiError({ status, code: 'NETWORK', ...(isRead ? {} : { isUncertain: true, message: `The server did not answer. Check your connection. ${LOOK_FIRST}` }) });
   const { code, message, details, requestId } = body?.error ?? {};
-  return new ApiError({ status, code: code ?? (status === 429 ? 'THROTTLED' : 'UNKNOWN'), message: status === 401 ? undefined : message, details, requestId });
+  // Other errors of the backend say for sure that nothing was changed.
+  const isUncertain = !isRead && status >= 500 && (code === undefined || code === 'INTERNAL_ERROR');
+  return new ApiError({ status, code: code ?? (status === 429 ? 'THROTTLED' : 'UNKNOWN'), message: isUncertain ? `Something went wrong on the server. ${LOOK_FIRST}` : status === 401 ? undefined : message, details, requestId, isUncertain });
 }
 
 /**
@@ -66,7 +74,7 @@ export function createApiClient({ baseUrl, getAccessToken, onSessionExpired, fet
   };
 
   /** One request. @returns {Promise<{ status: number, body: any }>} `status` 0 means that there was no answer. */
-  async function send(method, address, body, signal, token) {
+  async function send(method, address, { body, signal, token, isRead }) {
     const timeout = AbortSignal.timeout(TIMEOUT_MS);
     try {
       const response = await fetch(address, {
@@ -80,7 +88,7 @@ export function createApiClient({ baseUrl, getAccessToken, onSessionExpired, fet
       try {
         return { status: response.status, body: JSON.parse(text) };
       } catch (cause) {
-        if (response.ok) throw new ApiError({ status: response.status, code: 'INVALID_ANSWER', message: 'The server sent an answer that cannot be read.', cause });
+        if (response.ok) throw new ApiError({ status: response.status, code: 'INVALID_ANSWER', message: 'The server sent an answer that cannot be read.', isUncertain: !isRead, cause });
         return { status: response.status, body: null };
       }
     } catch (error) {
@@ -92,16 +100,16 @@ export function createApiClient({ baseUrl, getAccessToken, onSessionExpired, fet
   /**
    * @param {'GET'|'POST'|'PATCH'|'DELETE'} method
    * @param {string} path  Below `/api/v1`.
-   * @param {{ body?: object, query?: object, signal?: AbortSignal }} [options]
+   * @param {{ body?: object, query?: object, signal?: AbortSignal, isRead?: boolean }} [options]  `isRead`: the request changes nothing, which is also true for some POSTs.
    * @returns {Promise<any>} The JSON of the answer, `null` if it is empty.
    */
-  return async function request(method, path, { body, query, signal } = {}) {
+  return async function request(method, path, { body, query, signal, isRead = method === 'GET' } = {}) {
     const address = addressOf(baseUrl, path, query);
     let token = await getAccessToken().catch((cause) => Promise.reject(new ApiError({ status: 0, code: 'NETWORK', cause })));
     if (!token) throw sessionExpired();
     let isRefreshed = false;
     for (let retries = 0; ; ) {
-      const answer = await send(method, address, body, signal, token);
+      const answer = await send(method, address, { body, signal, token, isRead });
       if (answer.status >= 200 && answer.status < 300) return answer.body;
       if (answer.status === 401) {
         // The token may have been revoked or the clock of this computer may be wrong. One new token decides.
@@ -110,12 +118,12 @@ export function createApiClient({ baseUrl, getAccessToken, onSessionExpired, fet
         isRefreshed = true;
         continue;
       }
-      if (retries < MAX_RETRIES && isWorthRepeating(method, answer.status)) {
+      if (retries < MAX_RETRIES && isWorthRepeating(isRead, answer.status)) {
         retries += 1;
         await wait(retryDelayMs * 2 ** (retries - 1), signal);
         continue;
       }
-      throw answer.status === 0 ? new ApiError({ status: 0, code: 'NETWORK' }) : errorOf(answer.status, answer.body);
+      throw errorOf(answer, isRead);
     }
   };
 }

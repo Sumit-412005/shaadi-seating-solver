@@ -178,6 +178,12 @@ describe('domain model factories and errors', () => {
     expect(createSeatAssignment(stored)).toStrictEqual(stored);
   });
 
+  it('keeps the data version of an OptimizationJob, which has none before its first check', () => {
+    const job = createOptimizationJob({ eventId: 'e', ownerId: 'sub_123' });
+    expect(job.inputDataVersion).toBeNull();
+    expect(createOptimizationJob({ ...job, inputDataVersion: 7 })).toEqual({ ...job, inputDataVersion: 7 });
+  });
+
   it('keeps the document hash of an ImportJob', () => {
     expect(createImportJob({ eventId: 'e' }).documentHash).toBeNull();
     expect(createImportJob({ eventId: 'e', documentHash: 'abc' }).documentHash).toBe('abc');

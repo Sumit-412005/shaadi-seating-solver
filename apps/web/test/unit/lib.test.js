@@ -3,10 +3,10 @@ import { reasonsOf } from '../../src/lib/errors.js';
 import { seatPositions } from '../../src/lib/floor.js';
 import { count, formatDay, formatPercentDown } from '../../src/lib/format.js';
 import { readImportFile } from '../../src/lib/importFile.js';
-import { pollJob } from '../../src/lib/jobPolling.js';
+import { isOvertaken, pollJob } from '../../src/lib/jobPolling.js';
 import { seatingPlanCsv } from '../../src/lib/csv.js';
 import { nextStepOf } from '../../src/lib/nextStep.js';
-import { buildSeatingView, changesByTable, familiesWithMembers, filterGuests, initialsOf, seatsByGuest, seatsOfTable } from '../../src/lib/seating.js';
+import { buildSeatingView, changesByTable, familiesWithMembers, filterGuests, initialsOf, seatsByGuest, seatsOfTable, suggestTableLabel, withNames } from '../../src/lib/seating.js';
 
 const guest = (id, firstName, rest = {}) => ({ id, firstName, lastName: '', familyId: null, rsvpStatus: 'CONFIRMED', requiresWheelchair: false, requiresWarmSeating: false, preferredZone: null, dietaryNotes: '', ...rest });
 const seat = (guestId, tableId, seatNumber, rest = {}) => ({ guestId, tableId, seatNumber, slotType: 'STANDARD', isLocked: false, ...rest });
@@ -27,7 +27,7 @@ const names = (guests) => guests.map(({ firstName }) => firstName);
 
 describe('the seating view', () => {
   test('knows who waits for a seat, which seats are held for nobody, and what is free', () => {
-    expect(names(view.unseatedGuests)).toEqual(['Devi']);
+    expect([names(view.seatedGuests), names(view.unseatedGuests)]).toEqual([['Asha'], ['Devi']]);
     expect(view.seatsToRelease.map(({ guestId }) => guestId)).toEqual(['b']);
     expect([view.capacity, view.assigned, view.available]).toEqual([5, 2, 3]);
     expect(view.sortedTables.map(({ label }) => label)).toEqual(['Table 2', 'Table 10']);
@@ -39,6 +39,44 @@ describe('the seating view', () => {
 
   test('without a plan, every confirmed guest waits', () => {
     expect(names(buildSeatingView({ ...data, assignments: null }).unseatedGuests)).toEqual(['Asha', 'Devi']);
+  });
+
+  test('seats that a deleted or smaller table has lost belong to nobody', () => {
+    const [warm, neutral] = data.tables;
+    const assignments = [seat('a', 't2', 1), seat('b', 't2', 3), seat('d', 't10', 1)];
+    const before = buildSeatingView({ ...data, assignments });
+    expect([before.assigned, before.available, names(before.unseatedGuests)]).toEqual([3, 2, []]);
+
+    const smaller = buildSeatingView({ ...data, assignments, tables: [warm, { ...neutral, capacity: 2 }] });
+    expect([smaller.capacity, smaller.assigned, smaller.available]).toEqual([4, 2, 2]);
+    expect([smaller.seatOf.has('b'), smaller.seatsToRelease]).toEqual([false, []]);
+
+    const deleted = buildSeatingView({ ...data, assignments, tables: [neutral] });
+    expect([deleted.capacity, deleted.assigned, deleted.available]).toEqual([3, 2, 1]);
+    expect([names(deleted.seatedGuests), names(deleted.unseatedGuests)]).toEqual([['Asha'], ['Devi']]);
+    expect(names(filterGuests(data.guests, deleted, { seated: 'NO' }))).toEqual(['Chand', 'Devi']);
+  });
+
+  test('messages of the backend get names for the IDs that the page knows', () => {
+    const known = buildSeatingView({
+      guests: [guest('gst_01A', 'Asha', { lastName: 'Rao' }), guest('gst_x2B', '$& Co')],
+      families: [{ id: 'fam_x1', name: 'Rao Family' }],
+      tables: [{ ...data.tables[0], id: 'tbl_x3' }],
+      relationships: [],
+      assignments: null,
+    });
+    expect(withNames('Conflicting guests "gst_01A" and "gst_x2B" are both seated at table "tbl_x3".', known)).toBe('Conflicting guests "Asha Rao" and "$& Co" are both seated at table "Table 10".');
+    expect(withNames('Confirmed guest "gst_01A" has 2 assignments (tbl_x3#1, tbl_x3#2).', known)).toBe('Confirmed guest "Asha Rao" has 2 assignments (Table 10#1, Table 10#2).');
+    expect(withNames('The family fam_x1 is large.', known)).toBe('The family Rao Family is large.');
+    for (const text of ['Assignment references unknown table "tbl_gone".', 'rel_gst_01A__gst_x2B', 'No IDs here.']) expect(withNames(text, known)).toBe(text);
+  });
+
+  test('a filter or an order that does not exist is ignored', () => {
+    const all = names(filterGuests(data.guests, view));
+    for (const value of ['SOMETHING', 'constructor', '__proto__', 'toString']) {
+      expect(names(filterGuests(data.guests, view, { need: value }))).toEqual(all);
+      expect(names(filterGuests(data.guests, view, { sort: value }))).toEqual(all);
+    }
   });
 
   test('filters and sorts', () => {
@@ -55,6 +93,15 @@ describe('the seating view', () => {
     expect(familiesWithMembers(view, { onlyPending: true }).map(({ name }) => name)).toEqual(['Bose']);
     expect(familiesWithMembers(view, { search: 'bela' }).map(({ name }) => name)).toEqual(['Rao']);
   });
+});
+
+test('a new table gets a name that no table has', () => {
+  const tables = (...labels) => labels.map((label) => ({ label }));
+  expect(suggestTableLabel([])).toBe('Table 01');
+  expect(suggestTableLabel(tables('Table 01', 'Table 02'))).toBe('Table 03');
+  expect(suggestTableLabel(tables('Table 1', 'Table 3'))).toBe('Table 04');
+  expect(suggestTableLabel(tables('Table 04', 'table 5', 'Head table'))).toBe('Table 06');
+  expect(suggestTableLabel(tables(...Array.from({ length: 99 }, (_, i) => `Table ${i + 1}`)))).toBe('Table 100');
 });
 
 test('changes by table name everybody once at each table', () => {
@@ -106,6 +153,18 @@ test('an import file gets the same ID every time', () => {
   expect(readImportFile(text, 'evt_1').importId).not.toBe(readImportFile(text, 'evt_2').importId);
   expect(readImportFile('{"importId":"mine","guests":[]}', 'evt_1').importId).toBe('mine');
   expect(() => readImportFile('{"people":[]}', 'evt_1')).toThrow(/at least one of these lists/);
+});
+
+test('a run without a plan is overtaken by the next change of the event', () => {
+  for (const status of ['INVALID_INPUT', 'INFEASIBLE', 'NO_SOLUTION_FOUND']) {
+    expect(isOvertaken({ status, inputDataVersion: 4 }, { dataVersion: 4 })).toBe(false);
+    expect(isOvertaken({ status, inputDataVersion: 4 }, { dataVersion: 5 })).toBe(true);
+    // Stored before jobs knew their data version.
+    expect(isOvertaken({ status }, { dataVersion: 1 })).toBe(true);
+    expect(isOvertaken({ status, inputDataVersion: null }, { dataVersion: 1 })).toBe(true);
+  }
+  // These say something about the run, or about a plan that has its own data version.
+  for (const status of ['SUCCEEDED', 'FAILED', 'RUNNING']) expect(isOvertaken({ status, inputDataVersion: 4 }, { dataVersion: 5 })).toBe(false);
 });
 
 describe('following a job', () => {

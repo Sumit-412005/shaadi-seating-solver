@@ -1,5 +1,7 @@
 import { CircleCheck, CircleX, Info, LoaderCircle, TriangleAlert } from 'lucide-react';
 import { reasonsOf } from '../../lib/errors.js';
+import { withNames } from '../../lib/seating.js';
+import { useEventData } from '../../state/EventData.jsx';
 import { Button } from './Button.jsx';
 
 const TONE = {
@@ -24,14 +26,21 @@ export function Alert({ tone = 'info', title, action, children, className = '' }
   );
 }
 
-/** An error with the reasons of the backend. @param {{ error: any, title?: string, onRetry?: () => void, className?: string }} props */
-export function ErrorAlert({ error, title, onRetry, className }) {
+/**
+ * An error with the reasons of the backend.
+ * @param {{ error: any, title?: string, onRetry?: () => void, className?: string }} props  `title` says what did not happen. It is not shown if nobody knows whether it happened.
+ */
+export function ErrorAlert({ error, title: givenTitle, onRetry, className }) {
+  // Outside of an event, and before it is loaded, there are no names.
+  const view = useEventData()?.view;
   if (!error) return null;
+  const title = error.isUncertain ? 'It is not certain whether this worked.' : givenTitle;
   const reasons = reasonsOf(error);
+  const named = (text) => (view ? withNames(text, view) : text);
   return (
     <Alert
       tone="bad"
-      title={title ?? error.message}
+      title={title ?? named(error.message)}
       className={className}
       action={
         onRetry && (
@@ -41,11 +50,11 @@ export function ErrorAlert({ error, title, onRetry, className }) {
         )
       }
     >
-      {title && <p>{error.message}</p>}
+      {title && <p>{named(error.message)}</p>}
       {reasons.length > 0 && (
         <ul className="mt-1 list-disc pl-4">
           {reasons.map((reason) => (
-            <li key={reason}>{reason}</li>
+            <li key={reason}>{named(reason)}</li>
           ))}
         </ul>
       )}

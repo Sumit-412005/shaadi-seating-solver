@@ -95,7 +95,7 @@ Measured or tested on 19 December 2026. Sources and conditions are in [ARCHITECT
 
 | Check | Result |
 | :--- | :--- |
-| Automated tests on a development computer | 1,247 passed, in 79 files |
+| Automated tests on a development computer | 1,356 passed, in 81 files |
 | Database tests against the real DynamoDB service | 110 passed |
 | End-to-end test of the deployed backend | 37 of 37 steps |
 | Browser test on the hosted site (Chrome) | 24 of 24 steps |

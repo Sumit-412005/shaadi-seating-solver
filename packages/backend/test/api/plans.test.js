@@ -137,6 +137,28 @@ describe('validating a plan', () => {
     expect((await getPlan(plan.id)).plan.validationSummary).toEqual(plan.validationSummary);
   });
 
+  test('counts only confirmed guests with a seat that exists as seated', async () => {
+    const { must, setRsvp, activatePlan, event, id, snapshot } = world;
+    const { plan, assignments } = await activatePlan();
+    const numbers = async () => (await must(200, 'POST', `${plans}/${plan.id}/validate`)).validationSummary;
+    expect(await numbers()).toMatchObject({ confirmedCount: 10, seatedCount: 10 });
+
+    await setRsvp({ g5: 'DECLINED', g6: 'PENDING', g12: 'CONFIRMED' });
+    expect(await numbers()).toMatchObject({ confirmedCount: 9, seatedCount: 8 });
+
+    const coming = assignments.filter(({ guestId }) => ![id.guest('g5'), id.guest('g6')].includes(guestId));
+    const isLast = (seat) => coming.every((other) => other.tableId !== seat.tableId || other.seatNumber <= seat.seatNumber);
+    const last = coming.find((seat) => seat.tableId !== id.table('t1') && seat.seatNumber > 1 && isLast(seat));
+    const table = (await snapshot()).tables.find(({ id: tableId }) => tableId === last.tableId);
+    await must(200, 'PATCH', `${event}/tables/${table.id}`, { version: table.version, capacity: last.seatNumber - 1, wheelchairSlots: 0 });
+    expect(await numbers()).toMatchObject({ confirmedCount: 9, seatedCount: 7 });
+
+    const atDeletedTable = coming.filter(({ tableId }) => tableId === id.table('t1')).length;
+    expect(atDeletedTable).toBeGreaterThan(0);
+    await must(204, 'DELETE', `${event}/tables/${id.table('t1')}?force=true`);
+    expect(await numbers()).toMatchObject({ confirmedCount: 9, seatedCount: 7 - atDeletedTable });
+  });
+
   test('data that breaks a rule of its own is reported as such', async () => {
     const { must, activatePlan, backend, eventId, id } = world;
     const { plan } = await activatePlan();

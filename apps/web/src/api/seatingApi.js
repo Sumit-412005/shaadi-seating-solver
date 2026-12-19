@@ -7,7 +7,17 @@ export function createSeatingApi(request) {
   const at = (eventId, collection, id) => `${event(eventId)}/${collection}/${encodeURIComponent(id)}`;
 
   return {
-    listEvents: (options) => request('GET', '/events', { query: { limit: 100 }, ...options }),
+    /** All events of the planner, however many pages the backend needs for them. */
+    listEvents: async (options) => {
+      const events = [];
+      let cursor;
+      do {
+        const page = await request('GET', '/events', { query: { limit: 100, cursor }, ...options });
+        events.push(...page.events);
+        cursor = page.nextCursor;
+      } while (cursor);
+      return events;
+    },
     createEvent: async (input) => (await request('POST', '/events', { body: input })).event,
     getEvent: async (eventId, options) => (await request('GET', event(eventId), options)).event,
     updateEvent: async (eventId, input) => (await request('PATCH', event(eventId), { body: input })).event,
@@ -38,7 +48,8 @@ export function createSeatingApi(request) {
     importSample: async (eventId) => (await request('POST', `${event(eventId)}/import/sample`, { body: {} })).import,
     importDocument: async (eventId, document) => (await request('POST', `${event(eventId)}/import`, { body: document })).import,
 
-    checkFeasibility: async (eventId) => (await request('POST', `${event(eventId)}/feasibility`, { body: {} })).report,
+    /** @returns {Promise<{ report: object, inputDataVersion: number }>} */
+    checkFeasibility: (eventId) => request('POST', `${event(eventId)}/feasibility`, { body: {}, isRead: true }),
     /** @param {'FULL'|'INCREMENTAL'} mode  `INCREMENTAL` starts from the active plan. */
     startJob: async (eventId, mode, options = {}) =>
       (await (mode === 'FULL' ? request('POST', `${event(eventId)}/optimize`, { body: options }) : request('POST', `${event(eventId)}/reoptimize`, { body: { mode, ...options } }))).job,
@@ -51,7 +62,7 @@ export function createSeatingApi(request) {
     /** @returns {Promise<{ plan: object, assignments: Array<object>|null }>} */
     getPlan: (eventId, planId, options) => request('GET', at(eventId, 'plans', planId), options),
     getActivePlan: (eventId, options) => request('GET', `${event(eventId)}/plans/active`, options),
-    validatePlan: (eventId, planId, options) => request('POST', `${at(eventId, 'plans', planId)}/validate`, { body: {}, ...options }),
+    validatePlan: (eventId, planId, options) => request('POST', `${at(eventId, 'plans', planId)}/validate`, { body: {}, isRead: true, ...options }),
     diffPlan: (eventId, planId, { baselinePlanId, ...options } = {}) => request('GET', `${at(eventId, 'plans', planId)}/diff`, { query: { baselinePlanId }, ...options }),
     activatePlan: async (eventId, planId, input) => (await request('POST', `${at(eventId, 'plans', planId)}/activate`, { body: input })).plan,
     adjustPlan: (eventId, planId, input) => request('POST', `${at(eventId, 'plans', planId)}/adjustments`, { body: input }),

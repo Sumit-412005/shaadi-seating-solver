@@ -142,8 +142,11 @@ describe('late RSVPs', () => {
     await world.setRsvp({ g12: 'CONFIRMED' });
     const { user } = renderApp({ path: `${world.event}/plans/${job.resultPlanId}` });
     expect(await screen.findByText(/^Not valid with the current data: 1 violation/)).toBeInTheDocument();
+    expect(screen.getByText('Confirmed guest "Lalit" has no seat assignment.')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Use this plan' }));
     expect(await screen.findByText('The plan was not activated.')).toBeInTheDocument();
+    expect(screen.getAllByText('Confirmed guest "Lalit" has no seat assignment.')).toHaveLength(2);
+    expect(screen.queryByText(/gst_|tbl_/)).not.toBeInTheDocument();
     expect((await world.getEvent()).activePlanId).toBe(plan.id);
   });
 });
@@ -204,9 +207,12 @@ describe('the seating plan', () => {
     await user.selectOptions(dialog.getByLabelText('Table'), world.id.table('t2'));
     await user.click(dialog.getAllByRole('radio')[0]);
     expect(await dialog.findByText('This change would break a rule')).toBeInTheDocument();
+    expect(dialog.getAllByText(/"Asha Sharma"/).length).toBeGreaterThan(0);
     // That was only a preview. The backend decides.
     await user.click(dialog.getByRole('button', { name: /^(Swap seats|Move here)$/ }));
     expect(await dialog.findByText('The guest was not moved.')).toBeInTheDocument();
+    expect(dialog.getAllByText(/"Asha Sharma"/).length).toBeGreaterThan(0);
+    expect(dialog.queryByText(/gst_|tbl_/)).not.toBeInTheDocument();
     expect(server.calls.at(-1)).toMatchObject({ method: 'POST', status: 422 });
     expect((await world.must(200, 'GET', `${world.event}/plans/active`)).assignments).toEqual(before.assignments);
   });

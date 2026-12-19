@@ -4,7 +4,7 @@ import { useApi } from '../../auth/AuthContext.jsx';
 import { useAction } from '../../hooks/useAction.js';
 import { isOutdated } from '../../lib/errors.js';
 import { ZONE_LABEL } from '../../lib/labels.js';
-import { guestName, seatsOfTable } from '../../lib/seating.js';
+import { guestName, seatsOfTable, withNames } from '../../lib/seating.js';
 import { useEventData } from '../../state/EventData.jsx';
 import { useNotify } from '../../state/Notices.jsx';
 import { Button } from '../ui/Button.jsx';
@@ -28,12 +28,15 @@ export function MoveGuestDialog({ guest, onClose }) {
   const [tableId, setTableId] = useState(view.seatOf.get(guest.id).tableId);
   const [seatNumber, setSeatNumber] = useState(null);
 
-  const slots = seatsOfTable(view.tableById.get(tableId), view);
+  // The chosen table can be deleted while this is open.
+  const table = view.tableById.get(tableId);
+  const slots = table ? seatsOfTable(table, view) : [];
   const slot = slots.find((s) => s.seatNumber === seatNumber) ?? null;
   const adjustment = slot && adjustmentFor(guest, tableId, slot);
 
   const problems = useMemo(() => {
-    const chosen = seatsOfTable(view.tableById.get(tableId), view).find((s) => s.seatNumber === seatNumber);
+    const target = view.tableById.get(tableId);
+    const chosen = target && seatsOfTable(target, view).find((s) => s.seatNumber === seatNumber);
     if (!chosen) return [];
     const { event, families, guests, relationships, tables, assignments } = data;
     const { errors, violations } = validateAdjustment({ snapshot: { event, families, guests, relationships, tables }, assignments, adjustment: adjustmentFor(guest, tableId, chosen), mode: plan.sourceMode });
@@ -44,11 +47,12 @@ export function MoveGuestDialog({ guest, onClose }) {
     try {
       await api.adjustPlan(eventId, plan.id, { ...adjustment, planVersion: plan.version });
     } catch (error) {
-      if (isOutdated(error)) await refresh(['summary']);
+      // The plan has changed, or another one is active now, or only the answer got lost.
+      if (error.status === 409 || error.isUncertain) await refresh(['summary']);
       throw error;
     }
     await refresh(['summary']);
-    notify(slot.seat ? `${guestName(guest)} and ${guestName(slot.guest)} have swapped seats.` : `${guestName(guest)} now sits at ${view.tableById.get(tableId).label}.`);
+    notify(slot.seat ? `${guestName(guest)} and ${guestName(slot.guest)} have swapped seats.` : `${guestName(guest)} now sits at ${table.label}.`);
     onClose();
   });
 
@@ -109,7 +113,7 @@ export function MoveGuestDialog({ guest, onClose }) {
         <Alert tone="note" title="This change would break a rule" className="mt-4">
           <ul className="list-disc pl-4">
             {problems.slice(0, 5).map((problem) => (
-              <li key={problem}>{problem}</li>
+              <li key={problem}>{withNames(problem, view)}</li>
             ))}
           </ul>
         </Alert>

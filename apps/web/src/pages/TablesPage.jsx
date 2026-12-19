@@ -27,15 +27,20 @@ const FILLED = [
 /** Wheelchair seats of a table that nobody has. */
 const freeWheelchairSeats = (table, seats) => table.wheelchairSlots - [...seats.keys()].filter((seatNumber) => seatNumber <= table.wheelchairSlots).length;
 
-function DeleteTableDialog({ table, guests, onClose }) {
-  const { eventId, refresh } = useEventData();
+function DeleteTableDialog({ table, onClose }) {
+  const { eventId, data, refresh } = useEventData();
   const api = useApi();
   const notify = useNotify();
+  const guests = (data.assignments ?? []).filter((seat) => seat.tableId === table.id).length;
   const remove = useAction(async () => {
-    await api.deleteTable(eventId, table.id, { force: guests > 0 });
-    await refresh(['tables', 'summary']);
-    notify(`${table.label} was deleted.`);
-    onClose();
+    try {
+      await api.deleteTable(eventId, table.id, { force: guests > 0 });
+      notify(`${table.label} was deleted.`);
+      onClose();
+    } finally {
+      // After a refusal too: somebody may sit at the table since the page was loaded.
+      await refresh(['tables', 'summary']);
+    }
   });
   return (
     <Dialog
@@ -74,7 +79,7 @@ export function TablesPage() {
     ({ table, free }) =>
       (!zone || table.zone === zone) &&
       (!search.trim() || table.label.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())) &&
-      (!filled || { free: free > 0, full: free <= 0, wheelchair: table.wheelchairSlots > 0 }[filled]),
+      (!filled || { free: free > 0, full: free === 0, wheelchair: table.wheelchairSlots > 0 }[filled]),
   );
   const { tables: totals } = data.summary;
 
@@ -116,7 +121,7 @@ export function TablesPage() {
                   <span className="tabular">
                     {taken} of {table.capacity} seats taken
                   </span>
-                  <span className={`tabular font-medium ${free > 0 ? 'text-good-700' : 'text-ink-faint'}`}>{free > 0 ? `${free} free` : free === 0 ? 'Full' : `${-free} too many`}</span>
+                  <span className={`tabular font-medium ${free > 0 ? 'text-good-700' : 'text-ink-faint'}`}>{free > 0 ? `${free} free` : 'Full'}</span>
                 </p>
                 <Meter value={taken} max={table.capacity} label={`Seats taken at ${table.label}`} />
               </div>
@@ -132,7 +137,7 @@ export function TablesPage() {
                   <button type="button" aria-label={`Edit ${table.label}`} onClick={() => setDialog({ kind: 'form', table })} className="rounded-lg p-2 text-ink-soft hover:bg-plain-50">
                     <Pencil aria-hidden className="size-4" />
                   </button>
-                  <button type="button" aria-label={`Delete ${table.label}`} onClick={() => setDialog({ kind: 'delete', table, guests: taken })} className="rounded-lg p-2 text-ink-soft hover:bg-bad-50 hover:text-bad-600">
+                  <button type="button" aria-label={`Delete ${table.label}`} onClick={() => setDialog({ kind: 'delete', table })} className="rounded-lg p-2 text-ink-soft hover:bg-bad-50 hover:text-bad-600">
                     <Trash2 aria-hidden className="size-4" />
                   </button>
                 </span>
@@ -142,7 +147,7 @@ export function TablesPage() {
         </ul>
       )}
       {dialog?.kind === 'form' && <TableForm table={dialog.table} onClose={() => setDialog(null)} />}
-      {dialog?.kind === 'delete' && <DeleteTableDialog table={dialog.table} guests={dialog.guests} onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'delete' && <DeleteTableDialog table={dialog.table} onClose={() => setDialog(null)} />}
     </>
   );
 }

@@ -74,9 +74,12 @@ export function RsvpPage() {
   const api = useApi();
   const [search, setSearch] = useState('');
   const [onlyPending, setOnlyPending] = useState(true);
-  const [changes, setChanges] = useState(() => new Map());
+  const [chosen, setChosen] = useState(() => new Map());
   const [saved, setSaved] = useState(null);
   const [ownJobId, setOwnJobId] = useState(null);
+
+  // Somebody else can have deleted a guest, or stored the same answer, since it was chosen here.
+  const changes = useMemo(() => new Map([...chosen].filter(([id, status]) => view.guestById.has(id) && view.guestById.get(id).rsvpStatus !== status)), [chosen, view]);
 
   const families = useMemo(() => familiesWithMembers(view, { search, onlyPending: onlyPending && !search.trim() }), [view, search, onlyPending]);
   // A family stays on the screen while it has unsaved changes, whatever the search says.
@@ -88,7 +91,7 @@ export function RsvpPage() {
 
   const change = (guests, rsvpStatus) => {
     setSaved(null);
-    setChanges((previous) => {
+    setChosen((previous) => {
       const next = new Map(previous);
       for (const guest of guests) {
         if (guest.rsvpStatus === rsvpStatus) next.delete(guest.id);
@@ -103,7 +106,7 @@ export function RsvpPage() {
     try {
       const { guests, impact } = await api.updateRsvps(eventId, updates);
       setSaved({ count: guests.length, impact });
-      setChanges(new Map());
+      setChosen(new Map());
       setOwnJobId(null);
     } finally {
       // After a conflict too: the next attempt needs the versions of the backend.
@@ -111,8 +114,8 @@ export function RsvpPage() {
     }
   });
   const reoptimize = useAction(async () => {
-    const ended = await optimize('INCREMENTAL');
-    setOwnJobId(ended?.id ?? null);
+    const { id } = await optimize('INCREMENTAL');
+    setOwnJobId(id);
     setSaved(null);
   });
 
@@ -180,7 +183,7 @@ export function RsvpPage() {
                 <Button onClick={save.run} isBusy={save.isRunning} disabled={isTooMany || isOptimizing}>
                   Save {count(changes.size, 'answer')}
                 </Button>
-                <Button variant="quiet" disabled={isBusy} onClick={() => setChanges(new Map())}>
+                <Button variant="quiet" disabled={isBusy} onClick={() => setChosen(new Map())}>
                   Undo
                 </Button>
               </div>

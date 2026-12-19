@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { usePlanResult } from '../../hooks/usePlanResult.js';
 import { count, formatDuration, formatNumber, formatPercent, formatTime } from '../../lib/format.js';
 import { HARD_RULES, MODE_LABEL, PLAN_STATUS_LABEL, SOFT_PREFERENCES } from '../../lib/labels.js';
-import { filterGuests, guestName, seatsByGuest } from '../../lib/seating.js';
+import { filterGuests, guestName, seatsByGuest, withNames } from '../../lib/seating.js';
 import { useEventData } from '../../state/EventData.jsx';
 import { Badge } from '../ui/Badge.jsx';
 import { Card } from '../ui/Card.jsx';
@@ -18,6 +18,7 @@ const MAX_VIOLATIONS = 10;
 
 /** The answer of the validation in the backend, for each required rule. */
 export function ValidationCard({ validation }) {
+  const { view } = useEventData();
   const { isValid, isStale, violations, violationCounts, inputErrors, validationSummary } = validation;
   return (
     <Card title="Required rules" description="Checked by the server just now, with the current guests and tables.">
@@ -46,7 +47,7 @@ export function ValidationCard({ validation }) {
           <summary className="font-medium text-brand-700">Show the violations</summary>
           <ul className="mt-2 list-disc space-y-1 pl-5 text-ink-soft">
             {[...new Set([...violations, ...inputErrors].map(({ message }) => message))].slice(0, MAX_VIOLATIONS).map((message) => (
-              <li key={message}>{message}</li>
+              <li key={message}>{withNames(message, view)}</li>
             ))}
             {violations.length > MAX_VIOLATIONS && <li>… and {violations.length - MAX_VIOLATIONS} more</li>}
           </ul>
@@ -119,7 +120,7 @@ function ExplanationsCard({ assignments }) {
 
 /** A plan with the judgement of the backend, its changes and its explanations. @param {{ planId: string }} props */
 export function PlanResult({ planId }) {
-  const { eventId, plan: activePlan, data } = useEventData();
+  const { eventId, plan: activePlan, data, refresh } = useEventData();
   const { data: result, error, isLoading, reload } = usePlanResult(eventId, planId);
   if (error) return <ErrorAlert error={error} title="The plan could not be loaded." onRetry={reload} />;
   if (!result) return <Loading label="Loading the plan…" />;
@@ -128,6 +129,11 @@ export function PlanResult({ planId }) {
   // The active plan may have changed since this result was loaded.
   const shownPlan = { ...plan, status: activePlan?.id === plan.id ? 'ACTIVE' : plan.status === 'ACTIVE' ? 'ARCHIVED' : plan.status };
   const isOutdated = validation.currentDataVersion !== data.summary.dataVersion;
+  // Either of the two can be the older one.
+  const checkAgain = () => {
+    refresh();
+    reload();
+  };
 
   return (
     <div className="flex flex-col gap-5" aria-busy={isLoading || undefined}>
@@ -141,12 +147,12 @@ export function PlanResult({ planId }) {
               {MODE_LABEL[plan.sourceMode]} · {count(plan.expectedAssignmentCount, 'guest')} seated · found in {formatDuration(plan.solverRun.computeMs)} · {formatTime(plan.createdAt)}
             </p>
           </div>
-          <ActivatePlan plan={shownPlan} onActivated={reload} />
+          <ActivatePlan plan={shownPlan} onAnswered={reload} />
         </div>
         {isOutdated && (
           <p className="mt-3 text-sm text-note-800">
             The guest list has changed since this page was loaded.{' '}
-            <button type="button" onClick={reload} className="font-medium underline underline-offset-4">
+            <button type="button" onClick={checkAgain} className="font-medium underline underline-offset-4">
               Check the plan again
             </button>
           </p>

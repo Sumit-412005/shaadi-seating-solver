@@ -34,7 +34,7 @@ import { derivePlanIdFromJobId, generateId } from '../ids.js';
  * @property {string} optimizerVersion
  * @property {{ seed: number, budget: object, iterations: number, terminationReason: string, computeMs: number, deterministic: boolean }} solverRun
  * @property {{ total: number, components: Record<string, number|null>, weights: Record<string, number> }} scoreBreakdown
- * @property {{ isValid: boolean, violationCount: number, confirmedCount: number, seatedCount: number, validatedAtDataVersion: number }} validationSummary
+ * @property {{ isValid: boolean, violationCount: number, confirmedCount: number, seatedCount: number, validatedAtDataVersion: number }} validationSummary  `seatedCount`: confirmed guests with a seat that exists.
  * @property {PlanDiffSummary|null} diffSummary
  * @property {number} version
  * @property {string} createdAt

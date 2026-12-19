@@ -170,6 +170,27 @@ describe('event data that changes during the run', () => {
     expect(await getJob(input)).toMatchObject({ resultPlanId: null, errorCode: null, feasibilityReport: { outcome: 'INFEASIBLE', blockers: [expect.objectContaining({ check: 'F2', deficit: 1 })] } });
   });
 
+  test('a job says to which state of the data its report belongs, also without a plan', async () => {
+    const { loadAndCheckFeasibility, optimizeAndStagePlan } = world.backend.tasks;
+    const dataVersion = async () => (await world.getEvent()).dataVersion;
+    const needWheelchairSeat = (guest) => world.must(200, 'PATCH', `${world.event}/guests/${world.id.guest(guest)}`, { version: 1, requiresWheelchair: true });
+    const input = await queuedJob();
+    expect(await getJob(input)).toMatchObject({ inputDataVersion: null, feasibilityReport: null });
+
+    await loadAndCheckFeasibility(input);
+    const checked = await dataVersion();
+    expect(await getJob(input)).toMatchObject({ inputDataVersion: checked, feasibilityReport: { outcome: 'FEASIBLE' } });
+
+    for (const guest of ['g2', 'g3', 'g4']) await needWheelchairSeat(guest);
+    await optimizeAndStagePlan(input);
+    expect(await getJob(input)).toMatchObject({ inputDataVersion: checked + 3, feasibilityReport: { outcome: 'INFEASIBLE' } });
+
+    // Whatever happens to the event later, the job keeps the version of its report.
+    await needWheelchairSeat('g5');
+    expect(await runWorkflow(input)).toEqual({ status: 'FAILED' });
+    expect([(await getJob(input)).inputDataVersion, await dataVersion()]).toEqual([checked + 3, checked + 4]);
+  });
+
   test('so that the new plan breaks a rule: it is rejected, and the planner learns why', async () => {
     const input = await queuedJob({ activateOnSuccess: true });
     expect(await runWorkflow(input, { verifyStagedPlan: () => world.setRsvp({ g9: 'DECLINED' }) })).toEqual({ status: 'FAILED' });

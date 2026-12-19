@@ -7,6 +7,7 @@ import { JOB_STATUS_LABEL } from '../../lib/labels.js';
 import { EventDataProvider, useEventData } from '../../state/EventData.jsx';
 import { ErrorAlert, Loading } from '../ui/Feedback.jsx';
 import { Brand } from './Brand.jsx';
+import { OlderDataAlert } from './OlderDataAlert.jsx';
 
 const PAGES = [
   ['', 'Overview', LayoutDashboard],
@@ -75,7 +76,12 @@ function Screen() {
   const { status, error, reload } = useEventData();
   if (status === 'LOADING') return <Loading label="Loading the wedding…" className="py-32" />;
   if (status === 'FAILED') return <ErrorAlert error={error} title="The event could not be loaded." onRetry={reload} />;
-  return <Outlet />;
+  return (
+    <>
+      <OlderDataAlert className="sticky top-16 z-20 mb-5 shadow-lg lg:top-4" />
+      <Outlet />
+    </>
+  );
 }
 
 function Frame() {

@@ -5,6 +5,7 @@ import { useAction } from '../../hooks/useAction.js';
 import { guestName } from '../../lib/seating.js';
 import { useEventData } from '../../state/EventData.jsx';
 import { useNotify } from '../../state/Notices.jsx';
+import { OlderDataAlert } from '../layout/OlderDataAlert.jsx';
 import { NeedBadges, RsvpBadge, ZoneBadge } from '../ui/Badge.jsx';
 import { Button, ButtonLink } from '../ui/Button.jsx';
 import { Dialog } from '../ui/Dialog.jsx';
@@ -36,10 +37,13 @@ export function GuestDetails({ guest, onClose, onEdit }) {
   const notify = useNotify();
   const [isDeleting, setIsDeleting] = useState(false);
   const remove = useAction(async () => {
-    await api.deleteGuest(eventId, guest.id);
-    onClose();
-    notify(`${guestName(guest)} was deleted.`);
-    await refresh(['guests', 'relationships', 'summary']);
+    try {
+      await api.deleteGuest(eventId, guest.id);
+      onClose();
+      notify(`${guestName(guest)} was deleted.`);
+    } finally {
+      await refresh(['guests', 'relationships', 'summary']);
+    }
   });
 
   return (
@@ -59,6 +63,7 @@ export function GuestDetails({ guest, onClose, onEdit }) {
       }
     >
       <div className="flex flex-col gap-6">
+        <OlderDataAlert />
         {isDeleting && (
           <Alert
             tone="bad"

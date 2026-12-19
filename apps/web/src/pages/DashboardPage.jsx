@@ -13,9 +13,10 @@ import { Meter } from '../components/ui/Meter.jsx';
 import { useDocumentTitle } from '../hooks/useDocumentTitle.js';
 import { useLoad } from '../hooks/useLoad.js';
 import { count, formatDay, formatNumber, formatTime } from '../lib/format.js';
+import { isOvertaken } from '../lib/jobPolling.js';
 import { JOB_STATUS_LABEL, MODE_LABEL } from '../lib/labels.js';
 import { nextStepOf } from '../lib/nextStep.js';
-import { guestName, isWarm } from '../lib/seating.js';
+import { guestName, isWarm, seatsOfTable } from '../lib/seating.js';
 import { useEventData } from '../state/EventData.jsx';
 
 const MAX_UNSEATED = 6;
@@ -45,7 +46,7 @@ function NextStep({ step, eventId }) {
 }
 
 function PlanCard() {
-  const { eventId, plan, job, jobError, isOptimizing, resumeJob } = useEventData();
+  const { eventId, data, view, plan, job, jobError, isOptimizing, resumeJob } = useEventData();
   if (isOptimizing || jobError) {
     return (
       <Card title="Optimization">
@@ -53,6 +54,7 @@ function PlanCard() {
       </Card>
     );
   }
+  const hasChangedSince = job !== null && isOvertaken(job, data.summary);
   return (
     <Card title="Seating plan" description={plan ? `Plan ${plan.planNumber}, ${formatTime(plan.createdAt)}` : undefined}>
       {plan ? (
@@ -81,15 +83,18 @@ function PlanCard() {
           </div>
           <div>
             <dt className="text-ink-soft">Seated guests</dt>
-            <dd className="tabular mt-0.5 font-semibold">{formatNumber(plan.validationSummary.seatedCount)}</dd>
+            <dd className="tabular mt-0.5 font-semibold">{formatNumber(view.seatedGuests.length)}</dd>
           </div>
           <div>
             <dt className="text-ink-soft">Latest optimization</dt>
-            <dd className="mt-0.5 font-semibold">{job ? JOB_STATUS_LABEL[job.status] : 'None'}</dd>
+            <dd className="mt-0.5 font-semibold">
+              {job ? JOB_STATUS_LABEL[job.status] : 'None'}
+              {hasChangedSince && <span className="block text-[13px] font-normal text-ink-faint">The event has changed since then.</span>}
+            </dd>
           </div>
         </dl>
       ) : (
-        <p className="text-sm text-ink-soft">{job ? `The latest run (${MODE_LABEL[job.mode].toLowerCase()}): ${JOB_STATUS_LABEL[job.status].toLowerCase()}.` : 'The optimizer has not run yet.'}</p>
+        <p className="text-sm text-ink-soft">{job ? `The latest run (${MODE_LABEL[job.mode].toLowerCase()}): ${JOB_STATUS_LABEL[job.status].toLowerCase()}.${hasChangedSince ? ' The event has changed since then.' : ''}` : 'The optimizer has not run yet.'}</p>
       )}
       {plan && (
         <Link to={`/events/${eventId}/plans/${plan.id}`} className="mt-4 inline-flex items-center gap-1 text-sm font-medium text-brand-700 underline-offset-4 hover:underline">
@@ -119,7 +124,7 @@ function SeatsCard() {
   const { data, view } = useEventData();
   const { tables } = data.summary;
   const warm = data.tables.filter(isWarm).reduce((sum, table) => sum + view.seatsAt.get(table.id).size, 0);
-  const wheelchair = (data.assignments ?? []).filter((seat) => seat.slotType === 'WHEELCHAIR').length;
+  const wheelchair = data.tables.flatMap((table) => seatsOfTable(table, view)).filter(({ seat, slotType }) => seat && slotType === 'WHEELCHAIR').length;
   return (
     <Card title="Seats taken">
       <ul className="flex flex-col gap-4">
@@ -233,7 +238,7 @@ export function DashboardPage() {
         <StatTile label="Pending" value={formatNumber(guests.pendingCount)} hint="have not answered" icon={CircleHelp} tone="text-note-800" />
         <StatTile label="Declined" value={formatNumber(guests.declinedCount)} icon={CircleX} tone="text-ink-faint" />
         <StatTile label="Tables" value={formatNumber(tables.totalTables)} hint={count(tables.totalCapacity, 'seat')} icon={Utensils} />
-        <StatTile label="Seated" value={formatNumber(view.assigned)} hint={plan ? `by plan ${plan.planNumber}` : 'no active plan'} icon={Armchair} />
+        <StatTile label="Seated" value={formatNumber(view.seatedGuests.length)} hint={plan ? `by plan ${plan.planNumber}` : 'no active plan'} icon={Armchair} />
         <StatTile label="Without a seat" value={formatNumber(view.unseatedGuests.length)} hint="confirmed guests" icon={UserRoundX} tone={view.unseatedGuests.length > 0 ? 'text-bad-600' : 'text-ink-faint'} />
         <StatTile label="Free seats" value={formatNumber(view.available)} icon={Armchair} tone="text-ink-faint" />
       </dl>

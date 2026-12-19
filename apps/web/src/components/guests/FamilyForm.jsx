@@ -23,10 +23,13 @@ export function FamilyForm({ family, onClose, onDeleted }) {
     onClose();
   });
   const remove = useAction(async () => {
-    await api.deleteFamily(eventId, family.id);
-    await refresh(['families', 'guests', 'summary']);
-    notify(`${family.name} was deleted. Its guests are still there.`);
-    onDeleted();
+    try {
+      await api.deleteFamily(eventId, family.id);
+      notify(`${family.name} was deleted. Its guests are still there.`);
+      onDeleted();
+    } finally {
+      await refresh(['families', 'guests', 'summary']);
+    }
   });
   return (
     <Dialog

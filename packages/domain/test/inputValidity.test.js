@@ -15,6 +15,10 @@ import {
   generateId,
   validateBatchRsvpUpdates,
   validateEventSnapshot,
+  validateFamilyInput,
+  validateGuestInput,
+  validateRelationshipInput,
+  validateTableInput,
   validateWeights,
 } from '../src/index.js';
 
@@ -193,5 +197,85 @@ describe('input validity rules (IV-01..IV-06)', () => {
         { guestId: g1, rsvpStatus: RSVP_STATUS.DECLINED, version: 1 },
       ]).valid,
     ).toBe(false);
+  });
+});
+
+describe('texts', () => {
+  const guest = (fields) => ({ ...makeBaseSnapshot().guests[0], ...fields });
+
+  it.each([
+    ['spaces', ' \t\n'],
+    ['no-break and ideographic spaces', '\u00a0\u3000\u2003'],
+    ['a zero-width space', '\u200b'],
+    ['joiners', '\u200c\u200d\u2060'],
+    ['a byte order mark', '\ufeff'],
+    ['writing directions', '\u200e\u202e\u2066'],
+    ['a soft hyphen', '\u00ad'],
+    ['control characters', '\u0000\u0007\u0085'],
+    ['Hangul fillers', '\u115f\u3164\uffa0'],
+    ['an empty Braille cell', '\u2800'],
+    ['a variation selector', '\ufe0f'],
+  ])('a name or label of only %s is refused: no one could see it in a list', (_label, text) => {
+    const { event, families, tables } = makeBaseSnapshot();
+    const problems = [
+      validateGuestInput(guest({ firstName: text })),
+      validateFamilyInput({ ...families[0], name: text }),
+      validateTableInput({ ...tables[0], label: text }),
+      validateEventSnapshot({ event: { ...event, name: text }, families: [], guests: [], tables: [], relationships: [] }),
+    ].map(({ errors }) => errors.map(({ code, field }) => [code, field]));
+    expect(problems).toEqual([[['INVALID_STRING', 'firstName']], [['INVALID_STRING', 'name']], [['INVALID_STRING', 'label']], [['INVALID_STRING', 'name']]]);
+  });
+
+  it.each(['आशा', 'क्‍ष', 'O’Brien-Śmith', '李小龍', 'ﷺ', 'نیما‌زاده', '👩‍👩‍👧', '🪔', '7', '.'])('the name %s is accepted', (firstName) => {
+    expect(validateGuestInput(guest({ firstName, lastName: firstName })).errors).toEqual([]);
+  });
+
+  it('half of a character that needs two code units is no text, wherever it is', () => {
+    const { families, tables, guests } = makeBaseSnapshot();
+    const half = 'Asha \ud83d';
+    const relationship = createRelationship({ eventId: guests[0].eventId, guestIdA: guests[0].id, guestIdB: guests[1].id, type: RELATION_TYPE.CONFLICT });
+    const fields = [
+      validateGuestInput(guest({ firstName: half, lastName: half, dietaryNotes: half, externalId: half })),
+      validateFamilyInput({ ...families[0], name: half, colorTag: half, externalId: half }),
+      validateTableInput({ ...tables[0], label: half, externalId: half }),
+      validateRelationshipInput({ ...relationship, notes: half }),
+    ].map(({ errors }) => errors.map(({ field }) => field));
+    expect(fields).toEqual([['firstName', 'lastName', 'dietaryNotes', 'externalId'], ['name', 'colorTag', 'externalId'], ['label', 'externalId'], ['notes']]);
+  });
+});
+
+describe('values of any kind', () => {
+  // Every one of them can arrive as JSON. The last three cannot be turned into a text with `String()`.
+  const VALUES = ['null', 'true', '0', '""', '[]', '{}', '["CONFIRMED"]', '{"toString":1}', '[{"toString":1}]', '{"toString":null,"valueOf":null}'].map((json) => JSON.parse(json));
+
+  it('a refused value is reported, never thrown', () => {
+    const { event, families, guests, tables } = makeBaseSnapshot();
+    const relationship = createRelationship({ eventId: event.id, guestIdA: guests[0].id, guestIdB: guests[1].id, type: RELATION_TYPE.CONFLICT });
+    for (const value of VALUES) {
+      const fieldsOf = ({ errors }) => {
+        for (const { message } of errors) expect(message).toEqual(expect.any(String));
+        return errors.map(({ field }) => field);
+      };
+      const withValue = (entity, fields) => ({ ...entity, ...Object.fromEntries(fields.map((field) => [field, value])) });
+      expect(fieldsOf(validateTableInput(withValue(tables[0], ['zone', 'shape'])))).toEqual(['zone', 'shape']);
+      expect(fieldsOf(validateFamilyInput(withValue(families[0], ['side'])))).toEqual(['side']);
+      expect(fieldsOf(validateGuestInput(withValue(guests[0], ['rsvpStatus', 'vipTier'])))).toEqual(['rsvpStatus', 'vipTier']);
+      expect(fieldsOf(validateGuestInput(withValue(guests[0], ['preferredZone'])))).toEqual(value === null ? [] : ['preferredZone']);
+      expect(fieldsOf(validateRelationshipInput(withValue(relationship, ['type'])))).toEqual(['type']);
+      expect(fieldsOf(validateEventSnapshot({ event: withValue(event, ['status']), families: [], guests: [], tables: [], relationships: [] }))).toEqual(['status']);
+      expect(fieldsOf(validateBatchRsvpUpdates([{ guestId: value, rsvpStatus: value, version: value }]))).toEqual(['guestId', 'rsvpStatus', 'version']);
+    }
+  });
+
+  it('a list is not mistaken for the value in it', () => {
+    const [problem] = validateGuestInput({ ...makeBaseSnapshot().guests[0], rsvpStatus: ['CONFIRMED'] }).errors;
+    expect(problem).toMatchObject({ code: 'INVALID_ENUM', field: 'rsvpStatus' });
+    expect(problem.message).not.toContain('CONFIRMED');
+  });
+
+  it('the guest of a batch update is only named by a text', () => {
+    const { errors } = validateBatchRsvpUpdates([{ guestId: { toString: 1 }, rsvpStatus: 'MAYBE', version: 0 }]);
+    expect(errors).toHaveLength(3);
+    expect(errors.some((issue) => 'entityId' in issue)).toBe(false);
   });
 });

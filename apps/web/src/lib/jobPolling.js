@@ -5,6 +5,17 @@ export const POLL_MS = 1500;
 const MAX_POLLS = 400;
 const MAX_FAILED_POLLS = 5;
 
+/** Outcomes that are statements about the guests and tables, and not only about the run. */
+const ABOUT_THE_DATA = ['INVALID_INPUT', 'INFEASIBLE', 'NO_SOLUTION_FOUND'];
+
+/**
+ * Whether the event has changed since a job has found no plan for it. Jobs that do not know their data version are
+ * older than this field, so they count as overtaken.
+ * @param {object} job
+ * @param {{ dataVersion: number }} summary
+ */
+export const isOvertaken = (job, { dataVersion }) => ABOUT_THE_DATA.includes(job.status) && (job.inputDataVersion ?? 0) < dataVersion;
+
 const wait = (ms, signal) =>
   new Promise((resolve, reject) => {
     if (signal.aborted) {

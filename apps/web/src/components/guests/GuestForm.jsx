@@ -25,10 +25,10 @@ export function GuestForm({ guest = null, onClose }) {
 
   const save = useAction(async () => {
     const isNewFamily = values.familyId === NEW_FAMILY;
-    const familyId = isNewFamily ? (await api.createFamily(eventId, { name: newFamilyName.trim() })).id : values.familyId;
-    // If the guest is refused below, the family exists already and a second attempt must not create it again.
-    if (isNewFamily) setValues((previous) => ({ ...previous, familyId }));
     try {
+      const familyId = isNewFamily ? (await api.createFamily(eventId, { name: newFamilyName.trim() })).id : values.familyId;
+      // If the guest is refused below, the family exists already and a second attempt must not create it again.
+      if (isNewFamily) setValues((previous) => ({ ...previous, familyId }));
       const input = { ...values, familyId };
       const saved = guest ? await api.updateGuest(eventId, guest.id, { ...input, version: guest.version }) : await api.createGuest(eventId, input);
       notify(guest ? `${guestName(saved)} was updated.` : `${guestName(saved)} was added.`);

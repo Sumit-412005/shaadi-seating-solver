@@ -44,14 +44,20 @@ function issue(ruleId, code, message, meta = {}) {
   };
 }
 
+/** A character that can be seen: no space, no control character, none without a width, no empty Braille cell. */
+const VISIBLE_CHARACTER = /[^\p{Z}\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}\u2800]/u;
+
+/** Valid Unicode of a bounded length. JSON can also contain one half of a character that needs two code units. */
+const isBoundedString = (value, maxLength) => typeof value === 'string' && value.length <= maxLength && value.isWellFormed();
+
 /**
- * Check a required non-empty length-bounded string.
+ * Check a required length-bounded string, which needs something to see.
  * @param {unknown} value
  * @param {number} maxLength
  * @returns {boolean}
  */
-function isNonEmptyBoundedString(value, maxLength) {
-  return typeof value === 'string' && value.trim().length > 0 && value.length <= maxLength;
+export function isNonEmptyBoundedString(value, maxLength) {
+  return isBoundedString(value, maxLength) && VISIBLE_CHARACTER.test(value);
 }
 
 /**
@@ -60,10 +66,12 @@ function isNonEmptyBoundedString(value, maxLength) {
  * @param {number} maxLength
  * @returns {boolean}
  */
-function isOptionalBoundedString(value, maxLength) {
-  if (value === null || value === undefined) return true;
-  return typeof value === 'string' && value.length <= maxLength;
+export function isOptionalBoundedString(value, maxLength) {
+  return value === null || value === undefined || isBoundedString(value, maxLength);
 }
+
+/** A refused value, for a message. Objects from JSON can have a `toString` that is no function, so it is not called. */
+const textOf = (value) => (typeof value === 'object' && value !== null ? Object.prototype.toString.call(value) : String(value));
 
 /**
  * Validate a Table entity against `IV-01` and `IV-03`.
@@ -88,16 +96,16 @@ export function validateTableInput(table, { eventId } = {}) {
     errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'EVENT_MISMATCH', 'Table eventId does not match snapshot event.', { ...meta, field: 'eventId' }));
   }
   if (!isNonEmptyBoundedString(table.label, DOMAIN_LIMITS.MAX_LABEL_LENGTH)) {
-    errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_STRING', `Table label must be a non-empty string (<= ${DOMAIN_LIMITS.MAX_LABEL_LENGTH} chars).`, { ...meta, field: 'label' }));
+    errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_STRING', `Table label must be a text with visible characters (<= ${DOMAIN_LIMITS.MAX_LABEL_LENGTH} chars).`, { ...meta, field: 'label' }));
   }
   if (!isOptionalBoundedString(table.externalId, DOMAIN_LIMITS.MAX_EXTERNAL_ID_LENGTH)) {
-    errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_STRING', 'Table externalId exceeds maximum length or is not a string.', { ...meta, field: 'externalId' }));
+    errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_STRING', 'Table externalId exceeds maximum length or is not a valid text.', { ...meta, field: 'externalId' }));
   }
   if (!ENUM_VALUE_SETS.TABLE_ZONE.has(table.zone)) {
-    errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_ENUM', `Invalid table zone "${table.zone}".`, { ...meta, field: 'zone' }));
+    errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_ENUM', `Invalid table zone "${textOf(table.zone)}".`, { ...meta, field: 'zone' }));
   }
   if (table.shape !== undefined && !ENUM_VALUE_SETS.TABLE_SHAPE.has(table.shape)) {
-    errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_ENUM', `Invalid table shape "${table.shape}".`, { ...meta, field: 'shape' }));
+    errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_ENUM', `Invalid table shape "${textOf(table.shape)}".`, { ...meta, field: 'shape' }));
   }
 
   // IV-01: capacity in [1, 30] integer; wheelchairSlots integer in [0, capacity]
@@ -164,16 +172,16 @@ export function validateFamilyInput(family, { eventId } = {}) {
     errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'EVENT_MISMATCH', 'Family eventId does not match snapshot event.', { ...meta, field: 'eventId' }));
   }
   if (!isNonEmptyBoundedString(family.name, DOMAIN_LIMITS.MAX_NAME_LENGTH)) {
-    errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_STRING', `Family name must be a non-empty string (<= ${DOMAIN_LIMITS.MAX_NAME_LENGTH} chars).`, { ...meta, field: 'name' }));
+    errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_STRING', `Family name must be a text with visible characters (<= ${DOMAIN_LIMITS.MAX_NAME_LENGTH} chars).`, { ...meta, field: 'name' }));
   }
   if (family.side !== undefined && !ENUM_VALUE_SETS.FAMILY_SIDE.has(family.side)) {
-    errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_ENUM', `Invalid family side "${family.side}".`, { ...meta, field: 'side' }));
+    errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_ENUM', `Invalid family side "${textOf(family.side)}".`, { ...meta, field: 'side' }));
   }
   if (!isOptionalBoundedString(family.colorTag, DOMAIN_LIMITS.MAX_COLOR_TAG_LENGTH)) {
-    errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_STRING', 'Family colorTag exceeds maximum length or is not a string.', { ...meta, field: 'colorTag' }));
+    errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_STRING', 'Family colorTag exceeds maximum length or is not a valid text.', { ...meta, field: 'colorTag' }));
   }
   if (!isOptionalBoundedString(family.externalId, DOMAIN_LIMITS.MAX_EXTERNAL_ID_LENGTH)) {
-    errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_STRING', 'Family externalId exceeds maximum length or is not a string.', { ...meta, field: 'externalId' }));
+    errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_STRING', 'Family externalId exceeds maximum length or is not a valid text.', { ...meta, field: 'externalId' }));
   }
 
   return { valid: errors.length === 0, errors, warnings: [] };
@@ -202,13 +210,13 @@ export function validateGuestInput(guest, { eventId, familyIds } = {}) {
     errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'EVENT_MISMATCH', 'Guest eventId does not match snapshot event.', { ...meta, field: 'eventId' }));
   }
   if (!isNonEmptyBoundedString(guest.firstName, DOMAIN_LIMITS.MAX_NAME_LENGTH)) {
-    errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_STRING', `Guest firstName must be a non-empty string (<= ${DOMAIN_LIMITS.MAX_NAME_LENGTH} chars).`, { ...meta, field: 'firstName' }));
+    errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_STRING', `Guest firstName must be a text with visible characters (<= ${DOMAIN_LIMITS.MAX_NAME_LENGTH} chars).`, { ...meta, field: 'firstName' }));
   }
   if (!isOptionalBoundedString(guest.lastName, DOMAIN_LIMITS.MAX_NAME_LENGTH)) {
-    errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_STRING', 'Guest lastName exceeds maximum length or is not a string.', { ...meta, field: 'lastName' }));
+    errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_STRING', 'Guest lastName exceeds maximum length or is not a valid text.', { ...meta, field: 'lastName' }));
   }
   if (!ENUM_VALUE_SETS.RSVP_STATUS.has(guest.rsvpStatus)) {
-    errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_ENUM', `Invalid guest rsvpStatus "${guest.rsvpStatus}".`, { ...meta, field: 'rsvpStatus' }));
+    errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_ENUM', `Invalid guest rsvpStatus "${textOf(guest.rsvpStatus)}".`, { ...meta, field: 'rsvpStatus' }));
   }
   if (typeof guest.requiresWheelchair !== 'boolean') {
     errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_BOOLEAN', 'Guest requiresWheelchair must be a boolean.', { ...meta, field: 'requiresWheelchair' }));
@@ -221,16 +229,16 @@ export function validateGuestInput(guest, { eventId, familyIds } = {}) {
     guest.preferredZone !== null &&
     !ENUM_VALUE_SETS.TABLE_ZONE.has(guest.preferredZone)
   ) {
-    errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_ENUM', `Invalid guest preferredZone "${guest.preferredZone}".`, { ...meta, field: 'preferredZone' }));
+    errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_ENUM', `Invalid guest preferredZone "${textOf(guest.preferredZone)}".`, { ...meta, field: 'preferredZone' }));
   }
   if (guest.vipTier !== undefined && !ENUM_VALUE_SETS.VIP_TIER.has(guest.vipTier)) {
-    errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_ENUM', `Invalid guest vipTier "${guest.vipTier}".`, { ...meta, field: 'vipTier' }));
+    errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_ENUM', `Invalid guest vipTier "${textOf(guest.vipTier)}".`, { ...meta, field: 'vipTier' }));
   }
   if (!isOptionalBoundedString(guest.dietaryNotes, DOMAIN_LIMITS.MAX_NOTES_LENGTH)) {
-    errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_STRING', 'Guest dietaryNotes exceeds maximum length or is not a string.', { ...meta, field: 'dietaryNotes' }));
+    errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_STRING', 'Guest dietaryNotes exceeds maximum length or is not a valid text.', { ...meta, field: 'dietaryNotes' }));
   }
   if (!isOptionalBoundedString(guest.externalId, DOMAIN_LIMITS.MAX_EXTERNAL_ID_LENGTH)) {
-    errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_STRING', 'Guest externalId exceeds maximum length or is not a string.', { ...meta, field: 'externalId' }));
+    errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_STRING', 'Guest externalId exceeds maximum length or is not a valid text.', { ...meta, field: 'externalId' }));
   }
 
   // IV-04: familyId when set references an existing family of the same event
@@ -298,7 +306,7 @@ export function validateRelationshipInput(rel, { eventId, guestIds, seenPairs } 
   }
 
   if (!ENUM_VALUE_SETS.RELATION_TYPE.has(rel.type)) {
-    errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_ENUM', `Invalid relationship type "${rel.type}".`, { ...meta, field: 'type' }));
+    errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_ENUM', `Invalid relationship type "${textOf(rel.type)}".`, { ...meta, field: 'type' }));
   } else if (rel.type === RELATION_TYPE.CONFLICT) {
     if (rel.priority !== null && rel.priority !== undefined) {
       errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_02, 'INVALID_CONFLICT_PRIORITY', 'CONFLICT relationship must have priority = null.', { ...meta, field: 'priority' }));
@@ -310,7 +318,7 @@ export function validateRelationshipInput(rel, { eventId, guestIds, seenPairs } 
   }
 
   if (!isOptionalBoundedString(rel.notes, DOMAIN_LIMITS.MAX_NOTES_LENGTH)) {
-    errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_STRING', 'Relationship notes exceeds maximum length or is not a string.', { ...meta, field: 'notes' }));
+    errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_STRING', 'Relationship notes exceeds maximum length or is not a valid text.', { ...meta, field: 'notes' }));
   }
 
   return { valid: errors.length === 0, errors, warnings: [] };
@@ -468,19 +476,20 @@ export function validateBatchRsvpUpdates(updates) {
       errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_ENTITY', `RSVP update at index ${i} must be an object.`));
       continue;
     }
+    const entityId = typeof item.guestId === 'string' ? item.guestId : undefined;
     if (!isValidEntityId(item.guestId, ID_PREFIX.GUEST)) {
-      errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_ID', `RSVP update at index ${i} has invalid guestId.`, { entityId: item.guestId, field: 'guestId' }));
+      errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_ID', `RSVP update at index ${i} has invalid guestId.`, { entityId, field: 'guestId' }));
     } else if (seenGuestIds.has(item.guestId)) {
-      errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'DUPLICATE_GUEST_ID', `Duplicate guestId "${item.guestId}" in batch RSVP update.`, { entityId: item.guestId, field: 'guestId' }));
+      errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'DUPLICATE_GUEST_ID', `Duplicate guestId "${item.guestId}" in batch RSVP update.`, { entityId, field: 'guestId' }));
     } else {
       seenGuestIds.add(item.guestId);
     }
 
     if (!ENUM_VALUE_SETS.RSVP_STATUS.has(item.rsvpStatus)) {
-      errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_ENUM', `Invalid rsvpStatus "${item.rsvpStatus}" for guest "${item.guestId}".`, { entityId: item.guestId, field: 'rsvpStatus' }));
+      errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_ENUM', `Invalid rsvpStatus "${textOf(item.rsvpStatus)}" for guest "${textOf(item.guestId)}".`, { entityId, field: 'rsvpStatus' }));
     }
     if (!Number.isInteger(item.version) || item.version < 1) {
-      errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_VERSION', `RSVP update for guest "${item.guestId}" requires positive integer version.`, { entityId: item.guestId, field: 'version' }));
+      errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_VERSION', `RSVP update for guest "${textOf(item.guestId)}" requires positive integer version.`, { entityId, field: 'version' }));
     }
   }
 
@@ -515,10 +524,10 @@ export function validateEventSnapshot(snapshot) {
   }
 
   if (!isNonEmptyBoundedString(event.name, DOMAIN_LIMITS.MAX_NAME_LENGTH)) {
-    errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_STRING', 'Event name must be a non-empty string.', { entityType: 'EVENT', entityId: event.id, field: 'name' }));
+    errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_STRING', 'Event name must be a text with visible characters.', { entityType: 'EVENT', entityId: event.id, field: 'name' }));
   }
   if (event.status !== undefined && !ENUM_VALUE_SETS.EVENT_STATUS.has(event.status)) {
-    errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_ENUM', `Invalid event status "${event.status}".`, { entityType: 'EVENT', entityId: event.id, field: 'status' }));
+    errors.push(issue(INPUT_VALIDITY_RULE_ID.IV_03, 'INVALID_ENUM', `Invalid event status "${textOf(event.status)}".`, { entityType: 'EVENT', entityId: event.id, field: 'status' }));
   }
 
   const families = Array.isArray(snapshot.families) ? snapshot.families : null;

@@ -25,10 +25,13 @@ export function Relationships({ guest }) {
   const suggestions = search.trim() ? filterGuests(data.guests, view, { search }).filter(({ id }) => !known.has(id)).slice(0, MAX_SUGGESTIONS) : [];
 
   const change = useAction(async (action) => {
-    await action();
-    setSearch('');
-    setNotes('');
-    await refresh(['relationships', 'summary']);
+    try {
+      await action();
+      setSearch('');
+      setNotes('');
+    } finally {
+      await refresh(['relationships', 'summary']);
+    }
   });
 
   const add = (other) => change.run(() => api.createRelationship(eventId, { guestIdA: guest.id, guestIdB: other.id, type, ...(type === 'FRIEND' ? { priority: Number(priority) } : {}), ...(notes.trim() ? { notes: notes.trim() } : {}) }));

@@ -80,7 +80,7 @@ Input-validity failures are **invalid input**, not plan violations and not infea
 | :--- | :--- |
 | **IV-01** | Table `capacity` is an integer `>= 1` and `<= 30`; `wheelchairSlots` is an integer with `0 <= wheelchairSlots <= capacity`. |
 | **IV-02** | Relationships connect two **distinct** guests of the same event; at most one relationship per unordered pair; `FRIEND` has `priority ∈ {1,2,3}`; `CONFLICT` has `priority = null`. |
-| **IV-03** | All enum fields hold allowed values; required strings are non-empty and length-bounded. |
+| **IV-03** | All enum fields hold allowed values; required strings have at least one visible character; all strings are length-bounded and valid Unicode. |
 | **IV-04** | `familyId`, when set, references an existing family of the same event. |
 | **IV-05** | Locked assignments (in re-optimization baselines) reference existing tables, valid seat numbers and `CONFIRMED` guests; otherwise they are **unlocked with a warning**, not rejected (see Edge Cases). |
 | **IV-06** | Per-event safety bounds: `<= 1000` guests, `<= 200` tables, `<= 5000` relationships, `<= 500` families. |
@@ -289,9 +289,14 @@ Verified on 2026-12-19. **AWS** means `npm run e2e:web`: the production build in
 | **Concurrent edits** | Version mismatch → `409 VERSION_CONFLICT`; the client reloads. |
 | **Two optimization jobs for one event** | Both may run; each produces its own `DRAFT`. Activation uses conditional writes so only one becomes active at a time. If both were started with `activateOnSuccess`, the second one may stay a `DRAFT`; its job is still `SUCCEEDED`, and `diagnostics.activation` gives the reason. |
 | **Table deleted or shrunk under an active plan** | `DELETE` of a table used by the active plan is rejected `409` unless `force=true`; the active plan then shows as invalid via `/validate` and must be re-optimized. |
+| **Guests decline after the plan was made** | Until the next optimization, the plan still has their seats. It is shown as outdated and not valid (`HC-06`). These guests do not count as seated. |
 | **Stale plan that is still valid** | Not activated silently: `409 PLAN_STALE`, unless the request has `acceptStale: true`. |
 | **Adjusting a plan that became invalid** (`P1`) | Moves and swaps must lead to a plan without violations, otherwise `422`. Seats can still be locked, so that planners can do that before re-optimizing. |
 | **Moving onto a locked seat** (`P1`) | Rejected `409 SEAT_LOCKED` unless the user unlocks first. |
+| **Only locked seats prevent a plan** (`P1`) | The result is `INFEASIBLE` or `NO_SOLUTION_FOUND` for these locks. The app says that the numbers leave out the locked seats, and that unlocking may help. |
+| **A result from before the last change** | A job without a plan and a feasibility check belong to one data version. The app does not show their numbers and reasons as current after the next change. |
+| **The answer to a change gets lost** | The app says that the result is not certain and loads the data again. It never calls a stored change "not saved". |
+| **Names without a visible character** | Refused with `422`, for example only spaces, zero-width or control characters. If such a name is stored already, a job ends as `INVALID_INPUT`, and its report has the ID of the record. |
 
 ---
 

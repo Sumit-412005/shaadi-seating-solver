@@ -26,6 +26,52 @@ test('an empty answer is null', async () => {
   expect(await setUp(answer(202)).request('DELETE', '/events/evt_1')).toBeNull();
 });
 
+describe('whether a change may have been stored although the request failed', () => {
+  const LOOK = 'Look whether the change is there before you try again.';
+  const envelope = (code) => ({ error: { code, message: 'A text of the backend.', details: null, requestId: 'r' } });
+  const failureOf = async (method, reply, options = { body: {} }) => setUp(...[1, 2, 3].map(() => (reply instanceof Error ? reply : reply.clone()))).request(method, '/x', options).catch((error) => error);
+
+  test.each([
+    ['no connection', new TypeError('Failed to fetch'), 0],
+    ['an error of the gateway', answer(503, { message: 'Service Unavailable' }), 503],
+    ['a gateway that answers with a page', answer(504, '<html>'), 504],
+    ['an unexpected error of the backend', answer(500, envelope('INTERNAL_ERROR')), 500],
+  ])('%s leaves it open for a write, and the text says so', async (_label, reply, status) => {
+    for (const method of ['POST', 'PATCH', 'DELETE']) expect(await failureOf(method, reply)).toMatchObject({ name: 'ApiError', status, isUncertain: true, message: expect.stringContaining(LOOK) });
+  });
+
+  test('an answer that cannot be read leaves it open too', async () => {
+    expect(await failureOf('POST', answer(201, '<html>'))).toMatchObject({ code: 'INVALID_ANSWER', isUncertain: true });
+  });
+
+  test.each([
+    [400, 'MALFORMED_REQUEST'],
+    [404, 'NOT_FOUND'],
+    [409, 'VERSION_CONFLICT'],
+    [422, 'INPUT_INVALID'],
+    [500, 'WORKFLOW_START_FAILED'],
+  ])('%i %s is certain, and has the text of the backend', async (status, code) => {
+    expect(await failureOf('POST', answer(status, envelope(code)))).toMatchObject({ status, code, isUncertain: false, message: 'A text of the backend.' });
+  });
+
+  test('too many requests: nothing was done', async () => {
+    expect(await failureOf('POST', answer(429, { message: 'Too Many Requests' }))).toMatchObject({ code: 'THROTTLED', isUncertain: false });
+  });
+
+  test.each([['GET', undefined], ['POST', { body: {}, isRead: true }]])('%s that only reads can be repeated', async (method, options) => {
+    for (const reply of [new TypeError('Failed to fetch'), answer(503, 'gateway'), answer(500, envelope('INTERNAL_ERROR')), answer(200, '<html>')]) {
+      const failure = await failureOf(method, reply, options);
+      expect(failure).toMatchObject({ name: 'ApiError', isUncertain: false });
+      expect(failure.message).not.toContain(LOOK);
+    }
+    expect(await setUp(answer(503, 'gateway'), answer(200, { ok: 1 })).request(method, '/x', options)).toEqual({ ok: 1 });
+  });
+
+  test('a session that ends before anything is sent is certain', async () => {
+    expect(await failureOf('POST', answer(401, { message: 'Unauthorized' }))).toMatchObject({ code: 'SESSION_EXPIRED', isUncertain: false });
+  });
+});
+
 test.each([
   [400, 'VALIDATION', 'The body is not valid.'],
   [403, 'FORBIDDEN', 'No.'],

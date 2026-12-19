@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useApi } from '../../auth/AuthContext.jsx';
 import { useAction } from '../../hooks/useAction.js';
 import { SHAPE_LABEL, ZONE_LABEL } from '../../lib/labels.js';
+import { suggestTableLabel } from '../../lib/seating.js';
 import { useEventData } from '../../state/EventData.jsx';
 import { useNotify } from '../../state/Notices.jsx';
 import { Button } from '../ui/Button.jsx';
@@ -15,7 +16,7 @@ export function TableForm({ table = null, onClose }) {
   const api = useApi();
   const notify = useNotify();
   const [values, setValues] = useState(() => ({
-    label: table?.label ?? `Table ${String(data.tables.length + 1).padStart(2, '0')}`,
+    label: table?.label ?? suggestTableLabel(data.tables),
     capacity: String(table?.capacity ?? data.event.defaultTableCapacity),
     wheelchairSlots: String(table?.wheelchairSlots ?? 0),
     zone: table?.zone ?? 'NEUTRAL',
@@ -25,9 +26,13 @@ export function TableForm({ table = null, onClose }) {
 
   const save = useAction(async () => {
     const input = { ...values, capacity: Number(values.capacity), wheelchairSlots: Number(values.wheelchairSlots) };
-    const saved = table ? await api.updateTable(eventId, table.id, { ...input, version: table.version }) : await api.createTable(eventId, input);
-    await refresh(['tables', 'summary']);
-    notify(table ? `${saved.label} was updated.` : `${saved.label} was added.`);
+    try {
+      const saved = table ? await api.updateTable(eventId, table.id, { ...input, version: table.version }) : await api.createTable(eventId, input);
+      notify(table ? `${saved.label} was updated.` : `${saved.label} was added.`);
+    } finally {
+      // After a refusal too: the form that is opened next has to show the table as it is stored.
+      await refresh(['tables', 'summary']);
+    }
     onClose();
   });
 

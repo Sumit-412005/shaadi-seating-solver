@@ -30,7 +30,7 @@ describe('the outcome of a job', () => {
     const { runJob, getPlan, getEvent, history, snapshot, backend } = await createWorld();
     const { dataVersion } = await getEvent();
     const job = await runJob('optimize', { seed: 5 });
-    expect(job).toMatchObject({ mode: 'FULL', status: 'SUCCEEDED', baselinePlanId: null, errorCode: null, errorMessage: null, feasibilityReport: { outcome: 'FEASIBLE' } });
+    expect(job).toMatchObject({ mode: 'FULL', status: 'SUCCEEDED', baselinePlanId: null, errorCode: null, errorMessage: null, feasibilityReport: { outcome: 'FEASIBLE' }, inputDataVersion: dataVersion });
     const { queuedAt, startedAt, finishedAt, computeMs } = job.timings;
     expect([queuedAt, startedAt, finishedAt]).toEqual([queuedAt, startedAt, finishedAt].sort());
     expect(computeMs).toBeGreaterThanOrEqual(0);

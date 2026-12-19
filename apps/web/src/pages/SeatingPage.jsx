@@ -108,7 +108,7 @@ export function SeatingPage() {
     <>
       <PageHeader
         title="Seating plan"
-        description={plan ? `${count(view.assigned, 'guest')} at ${count(data.tables.length, 'table')}, ${count(view.available, 'free seat')}. Choose a table to see who sits there and why.` : 'Nobody has a seat yet. Run the optimizer to seat all confirmed guests.'}
+        description={plan ? `${count(view.seatedGuests.length, 'guest')} at ${count(data.tables.length, 'table')}, ${count(view.available, 'free seat')}. Choose a table to see who sits there and why.` : 'Nobody has a seat yet. Run the optimizer to seat all confirmed guests.'}
       >
         {plan && (
           <Button variant="secondary" icon={Download} onClick={() => downloadCsv(`seating-plan-${plan.planNumber}.csv`, seatingPlanCsv(view))}>

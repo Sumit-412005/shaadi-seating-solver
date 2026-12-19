@@ -1409,3 +1409,115 @@ So the form, the API, the storage and the snapshot are correct. The API refuses 
 
 ### Next Step
 The project owner reviewed the correction and approved the commit, the push and the deployment. Next: deploy the backend and the web app, and check the event in the deployed app.
+
+## 2026-12-19 — Release Audit: 18 Defects Corrected, and a Test That Failed by Chance
+
+### Summary
+The project owner asked for a complete audit before the next deployment, with independent edge cases instead of trust in the documents and the existing tests. It ran only on the development computer. Nothing was deployed, and no data in AWS was read or changed.
+
+- **No defect** was found in the optimizer, in the seven required rules, in the feasibility numbers (with the correction of `F5`), in the storage, or in signing in and the separation of planners and events.
+- **18 defects** were found and corrected, none of them critical. 15 are in the web app, mostly in what it says when an answer gets lost, or when the event has changed since the page was loaded. Two are in the checks of the input, and one is a number that the backend stores with a plan.
+- One backend test failed by chance. It is corrected, not skipped.
+- The optimizer, the validator, the storage, the infrastructure and the dependencies are unchanged. The only new field is optional and needs no migration.
+
+### Audit Matrix
+"Severity" is the damage if the area were handled wrongly, not the severity of a defect that was found. "Temporary" means a script that is not part of the repository.
+
+| Area | Edge cases | Expected | Tests before | Added | Severity |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Names and texts** | Empty, only spaces, 120 and 121 characters, invisible characters, half characters, the same name twice | Refused with `422`, or stored as given | `guests`, `inputValidity` | Yes: invisible and half characters, values of any type | Medium |
+| **Needs, RSVP status, family** | `"false"`, `0`, `null`, missing flags, unknown status or family, the same `externalId` twice | Never converted; a missing flag is `false` | `guests` | No | High |
+| **RSVP batch** | Every change of status, unknown and repeated guests, an empty list, 51 entries, one outdated version | All or nothing; only confirmed guests need a seat | `guests`, `requestSequences` | In the app: a guest who was deleted elsewhere | High |
+| **Tables and seats** | 0, 1, 30 and 31 seats, wheelchair seats up to and above the capacity, exact fit, one guest too many, no table, no guest | Refused, or the right verdict | `relationshipsAndTables`, `feasibility`, `validator.property` (every event up to 2 tables, 3 seats, 5 guests) | In the app: numbers after a table was deleted or made smaller | High |
+| **Wheelchair and warmth** | Every combination, required and preferred, exactly enough, one too few | A wish never becomes a requirement | `wheelchairWarmDemand` (23 940 small events) | No | High |
+| **Conflicts and friends** | Both directions, twice, with oneself, unknown guests, inside a family, friend and conflict for one pair, large groups | One relationship for each pair; conflicts come first | `relationshipsAndTables`, `constraints`, `legality`, `feasibility` | No | High |
+| **Optimizer** | No, one or many solutions, full tables, dense conflicts, locks, small budgets, timeout, the same seed | A complete valid plan or an honest outcome, never half a plan | 158 tests of the package | Temporary: 60 000 random events against brute force | High |
+| **Re-optimization** | New guests with every need, a conflict with somebody seated, declines, tables removed, locks, too few seats | Few guests move; an impossible change is named | `reoptimizeSeating`, `reoptimizer`, `sampleWedding` | Temporary: 16 240 random changes, and the table below | High |
+| **Feasibility check** | Every number, locked seats, another event, data that changed later | The numbers belong to the data on the screen | `feasibility`, `arbitraryPlans`, `optimization` | Yes: data version of a result, old results, locked seats | High |
+| **Storage** | Every field after a round trip, each database call fails in turn, unknown records, two events | Complete or unchanged; events never mix | Contract tests on three tables, `databaseFaults`, `tableEquivalence` | Temporary: 31 requests with IDs of another event | High |
+| **API and sign-in** | No, expired and foreign tokens, broken JSON, wrong types, too large, unknown IDs and routes | `4xx` with a reason, never `500`; nothing about other planners | `http`, `routes` (all 46 routes), `signIn` | Yes: every value of every request body replaced by 14 other values | High |
+| **Workflow** | Repeated tasks, lost seats, data changed or event deleted during the run, timeout | Always an end; only IDs and codes between the steps | `optimizationWorkflow`, `localWorkflow`, `infra/workflow` | Yes: the data version of the report | High |
+| **Web app: lost answers** | A change is stored, but its answer or the new data does not arrive | Never "not saved" for something that was stored | None | Yes: 13 in `freshness`, 14 in `client` | High |
+| **Web app: changes elsewhere** | Another tab or planner changes guests, tables or the plan | Nothing is overwritten, and a second attempt works | `planning` (one conflict) | Yes: 7 in `freshness` | Medium |
+| **Web app: everyday use** | Clicking twice, a reload during a job, leaving a page, the end of the session, a wrong address, a phone | One request, the job is followed, sign-in again | `eventData`, `planning`, `signIn` | Temporary: 48 checks in Chrome | Medium |
+| **Import** | Broken JSON, an empty document, missing fields, unknown references, repeated IDs, 501 guests, stopped halfway, sent three times at once | Refused as a whole, or completed later; nothing twice | `imports` | Temporary: maximum size, parallel requests | High |
+| **Size** | 1 000 guests, 200 tables, 5 000 relationships | Within the limits of the Lambda functions | `performance`, benchmarks with 400 guests | Temporary: the maximum size | Medium |
+| **Secrets and rights** | Files and history, logs, error texts, roles, CORS, the local sign-in | Nothing secret anywhere; no local sign-in in deployed code | `utils`, `permissions`, `template`, `developmentBoundary`, `build` | Scan of all files and commits | High |
+
+### Defects and Corrections
+Every defect was reproduced before the correction, and has a regression test that failed with the old code. Tests without another name are in [freshness.test.jsx](./apps/web/test/app/freshness.test.jsx).
+
+| # | Severity | What was wrong | Cause and correction | Regression test |
+| ---: | :--- | :--- | :--- | :--- |
+| 1 | Medium | A change was stored, but the new data could not be loaded: the app said "The guest was not saved." A second click stored the guest twice. | Saving and loading were one action with one error. Loading again never fails now ([EventData.jsx](./apps/web/src/state/EventData.jsx)); a notice says that the page may show older data. | "a change that was stored, while the new data cannot be loaded" (6) |
+| 2 | Medium | When an answer got lost, the app also said "not saved". | It could not tell a refusal from a lost answer. `ApiError.isUncertain` ([client.js](./apps/web/src/api/client.js)) does. The app says that it is not certain, and loads the data. | "a change whose answer got lost" (7), `client` |
+| 3 | Medium | "No plan is possible" and its numbers stayed on the screen after the event had changed. | A job did not say to which state of the data it belongs. It stores `inputDataVersion` now. Older results are shown only as earlier results. | "an answer about older data" (5), `optimizationWorkflow` |
+| 4 | Medium | Guests of a deleted or smaller table counted as seated, and the number of taken wheelchair seats could be wrong. | The app did not compare the seats of the plan with the tables. | "tables that have changed since the plan was made" (3) |
+| 5 | Medium | After declines: "10 of 7 confirmed guests seated". | Backend and app counted seats. They count confirmed guests with an existing seat now ([planReview.js](./packages/backend/src/services/planReview.js), [seating.js](./apps/web/src/lib/seating.js)). | `plans`, `eventData`, `lib` |
+| 6 | Low | A slow older answer could replace newer data. | Answers had no order. They are numbered now. | "a slow answer does not replace newer data" |
+| 7 | Low | Names of only invisible characters, or with half a character, were accepted. | Only spaces were removed before the check. It now wants a visible character and valid Unicode ([inputValidity.js](./packages/domain/src/inputValidity.js)). | `inputValidity`, [anyInput.test.js](./packages/backend/test/api/anyInput.test.js) |
+| 8 | Low | Some wrong values led to `500` instead of `422`. | The message was made with `toString`, which can be missing in an object from JSON. | `anyInput` |
+| 9 | Low | After a conflict, a table could not be saved until the page was loaded again. | The new version of the table was not loaded. | "a table can be saved after a second look…" |
+| 10 | Low | The answers of a family could not be saved after one of its guests was deleted elsewhere. | The app still sent the answer of the deleted guest. | "the answers of the other guests can be saved…" |
+| 11 | Low | After other changes elsewhere, some steps did not work until the page was loaded again: deleting a table that is used now, moving a guest, choosing a replaced plan, "Check the plan again". After an optimization, guests who were added elsewhere had no name. | The app loaded only a part of the data again, or nothing after a refusal. | "somebody else has changed the event" (7) |
+| 12 | Low | Only the first 100 events were listed. | The other pages were not read. | `eventData` |
+| 13 | Low | After a lost connection, the page for late RSVPs did not lead to the new plan. | It only remembered jobs that it had followed to the end. | "after a lost connection, the RSVP page still leads to the new plan" |
+| 14 | Low | The suggested name of a new table could be taken already. | It came from the number of tables. | `lib` |
+| 15 | Low | An unknown filter in the address broke the list of guests. | The filter was not checked. | `lib` |
+| 16 | Low | If only locked seats prevented a plan, the app blamed the tables. | The numbers leave out locked seats, but the app did not say so. | "locked seats are named…", "a search that ended without a plan…" |
+| 17 | Low | Reasons had technical IDs instead of names, for example when a move was refused. | The messages of the backend were shown as they are. | `planning`, `lib` |
+| 18 | Low | After "Check again", notes of the check before could stay on the screen. | Several notes had the same React key. Every web test now also fails if React reports such a mistake. | "a new check replaces every note…" |
+
+Defects 5, 17 and 18 were found by using the app in Chrome, after all automated tests had passed.
+
+### The Test That Failed by Chance
+[requestSequences.property.test.js](./packages/backend/test/property/requestSequences.property.test.js) sends random sequences of requests, and at the end it wants to have seen eleven kinds of outcomes. The rarest, an event for which no plan is possible any more, was sometimes missing in all 60 sequences. So the cause was the test data, not the application. Two fixed sequences now run first and reach every outcome; the 60 random ones follow as before. The requirement is the same. The test passed **251 of 251** repetitions, 51 of them after the last change of the backend. Before, it failed in 2 of 46 runs.
+
+### How Many Guests Move
+The sample wedding with 400 seated guests, then one change and a re-optimization. Every result was valid and took 21 to 38 ms. These are examples, not a guarantee.
+
+| Change | Guests at another table |
+| :--- | ---: |
+| Nothing, or one pending guest confirms | 0 |
+| All 40 other guests confirm | 6 |
+| A new guest of a seated family / without a family / five new guests of five families | 1 / 1 / 2 |
+| A new guest who needs a wheelchair seat / warmth / both | 0 / 1 / 2 |
+| A new guest in conflict with 10 seated guests / a new conflict between two guests at one table | 1 / 2 |
+| One guest / 20 guests are not coming any more | 0 / 4 of 380 |
+| A seated guest now needs a wheelchair seat / warmth | 1 / 0 |
+| A table loses two seats / is removed | 2 / 15 |
+| 12 changes at once, every tenth seat locked | 2 of 394, and one lock had to be opened |
+| 497 guests for 496 seats, 28 wheelchair users for 27 seats, or 12 guests with both needs for 11 seats | No plan: `INFEASIBLE` with `F1`, `F2` or `F4`; the active plan stays |
+
+### Tests Added (109)
+Domain 26, backend 30, web app 53. Two new files: `anyInput.test.js` (28 tests) and `freshness.test.jsx` (32).
+
+### Commands Executed & Real Results
+
+| Command | Result |
+| :--- | :--- |
+| `npm run check` before the first change | Exit code `0`: 79 test files, 1247 tests passed |
+| `npm run check` after the last change | Exit code `0`: lint without findings, **81 test files, 1356 tests passed**, none skipped. A second complete run had the same result. |
+| The new tests with the code from before the audit (in a separate copy) | 292 tests ran: all of the web app, and the changed test files of the backend and the domain. 88 failed, at least one for each of the 18 defects. With the corrected code, all 292 pass. |
+| `npm run build -w @shaadi/web`, `npm run build:lambda` | Exit code `0`; no local settings in the bundles |
+| `npm run smoke:backend` | 27 of 27 steps |
+| The app in Chrome with the local backend (temporary script) | 48 of 48 checks, no error in the console, no request to another address. Desktop, and seven pages at the width of a phone. |
+| `npm run bench:optimizer` | `FULL`, 10 seeds: median `281.9 ms`, p95 `318.7 ms`; 400 of 400 seated, no violation, scores as in M4. `INCREMENTAL`: median `29.0 ms`, at least `99.49%` of the unaffected guests kept their table. |
+| `npm run measure:backend` | `FULL` job `291.05 ms`, `INCREMENTAL` job `49.26 ms`, RSVP batch to the new active plan `63.19 ms` (medians, in memory); every plan valid |
+| 60 000 random small events, `FULL` (temporary) | 24 964 have a solution, and all got a valid plan. The other 35 036 got none, and brute force confirms that there is none. |
+| 16 240 random changes, `INCREMENTAL` (temporary) | 13 849 valid plans; 2 309 have no solution; 82 have one only without the locks, which the app now says |
+| 7 304 random requests (temporary) | No `500`, no contradiction in the stored data |
+| Events of the maximum size (temporary) | Solver `0.3`–`1.7 s` with a solution, `4.8 s` for the hardest search without one; largest answer 660 KB |
+| gitleaks for all files and commits | No finding |
+
+### Not Run
+Everything that needs AWS: `npm run smoke:aws`, `npm run e2e:web`, `npm run test:dynamodb-aws`, `npm run aws:validate-policies`. `npm audit` was not repeated; the dependencies are the same as in M7.
+
+### Known Issues & Limitations
+- The hosted site has these defects, and the old number of `F5`, until the next deployment.
+- Jobs that were stored before have no data version. The app shows their result as an earlier one, without numbers and reasons.
+- New limitations of the web app are in [ARCHITECTURE.md §16.5](./ARCHITECTURE.md#165-limitations), for example: changes by others appear only after a reload, an optimization or a check, and creating a single record is not idempotent.
+- How DynamoDB answers to an ID of more than 1 KB in an address is not tested. At worst, the API answers `500` and changes nothing.
+
+### Next Step
+The project owner reviews the changes and decides on the commit, the push and the deployment. The order matters: **first the backend** (`npm run aws:deploy`), then the web app (`npm run web:deploy`). The web app from before the audit works with the new backend (87 of 87 tests), also in a tab that stays open. The new web app with the old backend would show a new "No plan is possible" only as an earlier result, without its reasons (135 of 140 tests). After a deployment, the live site has to be checked with the existing events.
